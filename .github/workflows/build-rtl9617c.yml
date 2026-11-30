@@ -1,0 +1,161 @@
+name: Build RTL9617C Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      profiles:
+        description: "Devices to build (comma separated, empty = both)"
+        required: false
+        default: ""
+        type: string
+      upload_release:
+        description: "Create a release with the firmware images"
+        required: false
+        default: false
+        type: boolean
+  # push:
+  #   branches: [master]
+  #   paths:
+  #     - "target/linux/rtl9617c/**"
+  #     - "package/emortal/**"
+  #     - "configs/**"
+  schedule:
+    - cron: "0 18 * * 5" # weekly build every Saturday 02:00 CST
+
+permissions:
+  contents: write
+
+env:
+  REPO_URL: https://github.com/Li-tian-suo/rtl9617c-immortalwrt
+  REPO_BRANCH: master
+  CONFIG_FILE: configs/rtl9617c-full.config
+  DEBIAN_FRONTEND: noninteractive
+  FORCE_UNSAFE_CONFIGURE: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    name: Build ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500' }}
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: Show environment
+        run: |
+          echo "CPU: $(nproc) cores"
+          df -hT
+          free -h
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man \
+            intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libncurses5-dev \
+            libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev \
+            libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full \
+            patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion \
+            swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Cache toolchain / ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ccache
+            staging_dir/toolchain-*
+            staging_dir/host
+            dl
+          key: rtl9617c-toolchain-${{ hashFiles('configs/rtl9617c-full.config') }}
+          restore-keys: |
+            rtl9617c-toolchain-
+
+      - name: Load config
+        run: |
+          cp "$CONFIG_FILE" .config
+          # optional profile filter via workflow_dispatch input
+          if [ -n "${{ github.event.inputs.profiles }}" ]; then
+            IFS=',' read -ra P <<< "${{ github.event.inputs.profiles }}"
+            {
+              for p in "${P[@]}"; do
+                echo "CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${p}=y"
+              done
+            } > /tmp/profiles.conf
+            # disable other device profiles by re-running defconfig with MULTI_PROFILE + selected only
+            python3 - <<'EOF'
+            import re
+            cfg = open('.config').read()
+            want = [l.strip() for l in open('/tmp/profiles.conf') if l.strip()]
+            keep = {l.split('=')[0] for l in want}
+            cfg = re.sub(r'^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\w+=y\n', '', cfg, flags=re.M)
+            cfg += '\n' + '\n'.join(want) + '\n'
+            open('.config','w').write(cfg)
+            EOF
+          fi
+          make defconfig
+          grep -E "^CONFIG_TARGET_DEVICE_rtl9617c" .config || true
+
+      - name: Download sources
+        run: |
+          make download -j$(nproc)
+          # retry any failed downloads
+          make download -j1 V=s || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          make -j$(nproc) || make -j1 V=s
+          echo "============================="
+          echo "Build result:"
+          find bin/targets -type f \( -name "*.itb" -o -name "*.manifest" -o -name "sha256sums" \) -exec ls -lh {} \;
+
+      - name: Organize artifacts
+        run: |
+          cd bin/targets/rtl9617c/generic
+          mkdir -p "$GITHUB_WORKSPACE/artifact"
+          for f in *.itb *.manifest sha256sums profiles.json; do
+            [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/artifact/"
+          done
+          cd "$GITHUB_WORKSPACE/artifact"
+          sha256sum * > SHA256SUMS.txt || true
+          ls -lh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl9617c-firmware-${{ github.run_number }}
+          path: artifact/
+          retention-days: 30
+
+      - name: Create release
+        if: ${{ github.event.inputs.upload_release == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="firmware-$(date +%Y%m%d)-build${{ github.run_number }}"
+          gh release create "$TAG" \
+            --title "RTL9617C Firmware $TAG" \
+            --notes "Automated build.
+          Devices: TYFZA1 + PT1500-H10
+          Commit: ${{ github.sha }}
+          Use *-squashfs-sysupgrade.itb for upgrade, *-initramfs-recovery.itb for recovery." \
+            artifact/*
