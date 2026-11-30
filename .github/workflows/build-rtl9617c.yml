@@ -95,22 +95,13 @@ jobs:
           cp "$CONFIG_FILE" .config
           # optional profile filter via workflow_dispatch input
           if [ -n "${{ github.event.inputs.profiles }}" ]; then
+            WANT=""
             IFS=',' read -ra P <<< "${{ github.event.inputs.profiles }}"
-            {
-              for p in "${P[@]}"; do
-                echo "CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${p}=y"
-              done
-            } > /tmp/profiles.conf
-            # disable other device profiles by re-running defconfig with MULTI_PROFILE + selected only
-            python3 - <<'EOF'
-            import re
-            cfg = open('.config').read()
-            want = [l.strip() for l in open('/tmp/profiles.conf') if l.strip()]
-            keep = {l.split('=')[0] for l in want}
-            cfg = re.sub(r'^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\w+=y\n', '', cfg, flags=re.M)
-            cfg += '\n' + '\n'.join(want) + '\n'
-            open('.config','w').write(cfg)
-            EOF
+            for p in "${P[@]}"; do
+              WANT="${WANT}CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${p}=y\n"
+            done
+            sed -i '/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_/d' .config
+            printf "$WANT" >> .config
           fi
           make defconfig
           grep -E "^CONFIG_TARGET_DEVICE_rtl9617c" .config || true
