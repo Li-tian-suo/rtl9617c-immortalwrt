@@ -1,0 +1,12 @@
+#!/bin/sh
+# Open firewall LAN access to homebox web UI (port 3300)
+uci -q batch <<-EOF
+	add firewall rule
+	set firewall.@rule[-1].name='Allow-Homebox'
+	set firewall.@rule[-1].src='lan'
+	set firewall.@rule[-1].dest_port='3300'
+	set firewall.@rule[-1].proto='tcp'
+	set firewall.@rule[-1].target='ACCEPT'
+	commit firewall
+EOF
+exit 0
