@@ -713,7 +713,8 @@ static int rtl_ni_qm_wifi_radio_pool_init(struct rtl9617c_ni *ni,
 		 radio->bid_base + radio->eq_bufs - 1, &radio->epp_dma,
 		 rtl_ni_read(ni, RTL_QM_MONITOR1_EQ(eq)),
 		 rtl_ni_read(ni, RTL_QM_MONITOR1_EQ(eq) + 4),
-		 rtl_ni_read(ni, RTL_QM_EQM_PA_REQ(eq)) & RTL_QM_EQM_PA_REQ_CNT);
+		 (u32)(rtl_ni_read(ni, RTL_QM_EQM_PA_REQ(eq)) &
+		       RTL_QM_EQM_PA_REQ_CNT));
 	return 0;
 }
 
@@ -907,6 +908,8 @@ static void rtl_ni_qm_wifi_radio_stop_locked(struct rtl9617c_ni *ni,
 	rtl_ni_write(ni, RTL_QM_SCH_CFG(radio->cpu), 0);
 	if (!radio->pool_ready)
 		rtl_ni_write(ni, RTL_QM_EQ_CFG0(radio->eq), 0);
+	rtl_ni_read(ni, RTL_QM_ES_CTRL);
+	usleep_range(500, 1000);
 }
 
 int rtl_ni_qm_wifi_radio_attach(struct rtl9617c_ni *ni, unsigned int slot,

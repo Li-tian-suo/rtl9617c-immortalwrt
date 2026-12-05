@@ -13,12 +13,14 @@ on:
         required: false
         default: false
         type: boolean
-  # push:
-  #   branches: [master]
-  #   paths:
-  #     - "target/linux/rtl9617c/**"
-  #     - "package/emortal/**"
-  #     - "configs/**"
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/build-rtl9617c.yml'
+      - 'target/linux/rtl9617c/**'
+      - 'package/**'
+      - 'configs/**'
+      - 'feeds.conf.default'
   schedule:
     - cron: "0 18 * * 5" # weekly build every Saturday 02:00 CST
 
@@ -90,27 +92,44 @@ jobs:
           restore-keys: |
             rtl9617c-toolchain-
 
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          for feed in packages luci rtl9617c openclash; do
+            test -d "feeds/$feed"
+            git -C "feeds/$feed" rev-parse HEAD
+          done
+
       - name: Load config
+        env:
+          BUILD_PROFILES: ${{ github.event.inputs.profiles }}
         run: |
           cp "$CONFIG_FILE" .config
-          # optional profile filter via workflow_dispatch input
-          if [ -n "${{ github.event.inputs.profiles }}" ]; then
-            WANT=""
-            IFS=',' read -ra P <<< "${{ github.event.inputs.profiles }}"
+          if [ -n "$BUILD_PROFILES" ]; then
+            sed -i -E '/^(# )?CONFIG_TARGET_ALL_PROFILES(=| is not set)/d; /^(# )?CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_.*(=| is not set)/d' .config
+            echo '# CONFIG_TARGET_ALL_PROFILES is not set' >> .config
+            IFS=',' read -ra P <<< "$BUILD_PROFILES"
             for p in "${P[@]}"; do
-              WANT="${WANT}CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${p}=y\n"
+              case "$p" in
+                tianyi_tyfza1_2p5g|youhua_pt1500_h10_2p5g|youhua_pt1500_h01_2p5g) ;;
+                *) echo "::error::Unknown profile: $p"; exit 1 ;;
+              esac
+              printf 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_%s=y\n' "$p" >> .config
             done
-            sed -i '/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_/d' .config
-            printf "$WANT" >> .config
           fi
           make defconfig
-          grep -E "^CONFIG_TARGET_DEVICE_rtl9617c" .config || true
+          grep -E '^CONFIG_TARGET_DEVICE_rtl9617c.*=y$' .config
+          for p in luci-base luci-mod-system luci-theme-argon rtl9617c-pon-control rtl9617c-pe-offload luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 conntrack mtr-json socat curl htop iperf3 homebox luci-app-openclash; do
+            if ! grep -Eq "^CONFIG_PACKAGE_${p}=[ym]$" .config; then
+              echo "::error::Required package missing after defconfig: $p"
+              exit 1
+            fi
+          done
 
       - name: Download sources
         run: |
-          make download -j$(nproc)
-          # retry any failed downloads
-          make download -j1 V=s || make download -j1 V=s
+          make download -j$(nproc) || make download -j1 V=s
 
       - name: Compile firmware
         run: |

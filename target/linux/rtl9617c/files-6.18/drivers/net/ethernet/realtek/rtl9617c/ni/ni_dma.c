@@ -840,8 +840,26 @@ void rtl_ni_dma_stop(struct rtl_ni_dma *dma)
 	void __iomem *base = dma->base;
 	unsigned int i;
 
+	/*
+	 * Wait briefly for each enabled VP to retire already-submitted
+	 * descriptors (ring locks are held, so no new TX can enqueue) before
+	 * disabling VPs and pulsing DMA_CTRL_RESET.
+	 */
+	for (i = 0; i < dma->num_rings; i++) {
+		void __iomem *vp = rtl_ni_dma_vp(dma, &dma->rings[i]);
+		u32 target, hw;
+
+		if (!(readl(vp + DMA_VP_ENABLE) & DMA_VP_ENABLE_EN))
+			continue;
+		target = readl(vp + DMA_VP_WRITE) & RTL_NI_DMA_MASK;
+		readl_poll_timeout_atomic(vp + DMA_VP_READ, hw,
+					  (hw & RTL_NI_DMA_MASK) == target,
+					  10, 2000);
+	}
+
 	for (i = 0; i < dma->num_rings; i++)
 		writel(0, rtl_ni_dma_vp(dma, &dma->rings[i]) + DMA_VP_ENABLE);
+	udelay(20);
 	writel(readl(base + DMA_CTRL) & ~DMA_CTRL_ENABLE, base + DMA_CTRL);
 	writel(readl(base + DMA_CTRL) | DMA_CTRL_RESET, base + DMA_CTRL);
 	udelay(10);
@@ -1350,9 +1368,24 @@ int rtl_ni_dma_wifi_vp_start(struct rtl_ni_dma *dma, unsigned int vp,
 void rtl_ni_dma_wifi_vp_stop(struct rtl_ni_dma *dma, unsigned int vp)
 {
 	void __iomem *base = dma->base;
-	u32 val;
+	void __iomem *reg = base + DMA_VP(vp);
+	u32 target, hw, val;
 
-	writel(0, base + DMA_VP(vp) + DMA_VP_ENABLE);
+	/* Drain descriptors PE0 already submitted before disabling VP, then
+	 * allow the last two prefetched payload reads to retire before the
+	 * uplink descriptor ring and RX buffers are freed.
+	 */
+	if (readl(reg + DMA_VP_ENABLE) & DMA_VP_ENABLE_EN) {
+		target = readl(reg + DMA_VP_WRITE) &
+			 (RTL_NI_WIFI_UPLINK_ENTRIES - 1);
+		readl_poll_timeout(reg + DMA_VP_READ, hw,
+				   (hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)) == target,
+				   10, 100000);
+		usleep_range(1000, 2000);
+	}
+
+	writel(0, reg + DMA_VP_ENABLE);
+	readl(reg + DMA_VP_ENABLE);
 	val = readl(base + DMA_AXI_USER_SELECT);
 	val = (val & ~DMA_AXI_USER_SEL_MASK(vp)) | DMA_AXI_USER_SEL_PAT1(vp);
 	writel(val, base + DMA_AXI_USER_SELECT);
