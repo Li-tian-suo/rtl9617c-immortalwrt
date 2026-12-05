@@ -125,13 +125,39 @@ jobs:
             fi
           done
 
+      - name: Prepare Rust and preflight OMCI
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=aarch64-unknown-linux-musl
+          toolchain="$(rustup show active-toolchain | awk 'NR==1 {print $1}')"
+          test -n "$toolchain"
+          rustup target add --toolchain "$toolchain" "$target"
+          cargo_bin="$(rustup which --toolchain "$toolchain" cargo)"
+          rustc_bin="$(dirname "$cargo_bin")/rustc"
+          test -x "$cargo_bin"
+          test -x "$rustc_bin"
+          "$rustc_bin" --version
+          "$cargo_bin" --version
+          libdir="$("$rustc_bin" --print target-libdir --target "$target")"
+          compgen -G "$libdir/libcore-*.rlib" >/dev/null
+          compgen -G "$libdir/libstd-*.rlib" >/dev/null
+          # Use this exact Cargo/rustc pair in the feed package as well.
+          echo "RTL9617C_CARGO=$cargo_bin" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          cd feeds/rtl9617c/rtl9617c-pon-control/omci
+          RUSTC="$rustc_bin" RUSTFLAGS="-C target-cpu=cortex-a53" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/rtl9617c-omci-preflight" \
+            "$cargo_bin" build --release --locked --target "$target"
+          test -s "$RUNNER_TEMP/rtl9617c-omci-preflight/$target/release/librtl9617c_omci.a"
+
       - name: Download sources
         run: |
           make download -j$(nproc) || make download -j1 V=s
 
       - name: Compile firmware
         run: |
-          make -j$(nproc) || make -j1 V=s
+          make -j$(nproc) RTL9617C_CARGO="$RTL9617C_CARGO" || make -j1 V=s RTL9617C_CARGO="$RTL9617C_CARGO"
           echo "============================="
           echo "Build result:"
           find bin/targets -type f \( -name "*.itb" -o -name "*.manifest" -o -name "sha256sums" \) -exec ls -lh {} \;
