@@ -88,9 +88,7 @@ jobs:
             staging_dir/toolchain-*
             staging_dir/host
             dl
-          key: rtl9617c-toolchain-${{ hashFiles('configs/rtl9617c-full.config') }}
-          restore-keys: |
-            rtl9617c-toolchain-
+          key: rtl9617c-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/rtl9617c-full.config', 'feeds.conf.default', 'toolchain/**', 'tools/**', 'include/**') }}
 
       - name: Update and install feeds
         run: |
@@ -140,13 +138,21 @@ jobs:
 
       - name: Organize artifacts
         run: |
+          mapfile -t profiles < <(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config)
+          test "${#profiles[@]}" -gt 0
           cd bin/targets/rtl9617c/generic
+          for profile in "${profiles[@]}"; do
+            if ! compgen -G "*-${profile}-*-sysupgrade.itb" >/dev/null; then
+              echo "::error::Missing sysupgrade image for $profile"
+              exit 1
+            fi
+          done
           mkdir -p "$GITHUB_WORKSPACE/artifact"
           for f in *.itb *.manifest sha256sums profiles.json; do
             [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/artifact/"
           done
           cd "$GITHUB_WORKSPACE/artifact"
-          sha256sum * > SHA256SUMS.txt || true
+          sha256sum * > SHA256SUMS.txt
           ls -lh
 
       - name: Upload artifacts
@@ -154,6 +160,7 @@ jobs:
         with:
           name: rtl9617c-firmware-${{ github.run_number }}
           path: artifact/
+          if-no-files-found: error
           retention-days: 30
 
       - name: Create release

@@ -168,6 +168,8 @@ struct rtl_fe_mcast_l3 {
 	atomic_t route_count;
 	atomic_t epoch;
 	atomic_t flush;
+	atomic_t desynced;
+	bool ready;
 	bool stopping;
 	u64 learned;
 	u64 updates;
@@ -349,6 +351,18 @@ static void rtl_fe_mcast_l3_detach_route_flows(struct rtl_fe *fe,
 	r->mfc->mfc_flags &= ~MFC_OFFLOAD;
 }
 
+/* A missing topology event invalidates the shadow routing table. */
+static void rtl_fe_mcast_l3_desync(struct rtl_fe_mcast_l3 *l3)
+{
+	if (!atomic_xchg(&l3->desynced, 1)) {
+		atomic_inc(&l3->epoch);
+		atomic_set(&l3->flush, 1);
+		pr_warn_ratelimited("rtl9617c: L3 multicast shadow state lost; disabling L3 offload until reinit\n");
+	}
+	if (READ_ONCE(l3->ready) && !READ_ONCE(l3->stopping))
+		mod_delayed_work(system_wq, &l3->work, 0);
+}
+
 static void rtl_fe_mcast_l3_process_event(struct rtl_fe_mcast_l3 *l3,
 					  struct rtl_fe_mcast_l3_ev *ev)
 {
@@ -361,8 +375,10 @@ static void rtl_fe_mcast_l3_process_event(struct rtl_fe_mcast_l3 *l3,
 					       ev->vif_index);
 		if (!vif) {
 			vif = kzalloc(sizeof(*vif), GFP_KERNEL);
-			if (!vif)
+			if (!vif) {
+				rtl_fe_mcast_l3_desync(l3);
 				break;
+			}
 			vif->family = ev->family;
 			vif->tb_id = ev->tb_id;
 			vif->vif_index = ev->vif_index;
@@ -394,8 +410,10 @@ static void rtl_fe_mcast_l3_process_event(struct rtl_fe_mcast_l3 *l3,
 			ev->mfc = NULL;
 		} else {
 			r = kzalloc(sizeof(*r), GFP_KERNEL);
-			if (!r)
+			if (!r) {
+				rtl_fe_mcast_l3_desync(l3);
 				break;
+			}
 			r->family = ev->family;
 			r->tb_id = ev->tb_id;
 			r->mfc = ev->mfc;
@@ -668,7 +686,8 @@ static int rtl_fe_mcast_l3_learn(struct rtl_fe_mcast_l3 *l3,
 	unsigned int active_flows = 0;
 	int ret;
 
-	if (!rtl_fe_mcast_hw_enabled() || !fe->enabled || !fe->mcast ||
+	if (atomic_read(&l3->desynced) || READ_ONCE(l3->stopping) ||
+	    !rtl_fe_mcast_hw_enabled() || !fe->enabled || !fe->mcast ||
 	    pkt->epoch != (u32)atomic_read(&l3->epoch))
 		return -EAGAIN;
 
@@ -873,6 +892,7 @@ static void rtl_fe_mcast_l3_reconcile(struct rtl_fe_mcast_l3 *l3,
 	u8 in_vlan_cnt = 0;
 
 	if (flow->deleting || !meta || !meta->route || flush ||
+	    atomic_read(&l3->desynced) ||
 	    !rtl_fe_mcast_hw_enabled() || !fe->enabled ||
 	    flow->input->retired || flow->output->retired) {
 		rtl_fe_delete(fe, flow);
@@ -950,7 +970,13 @@ static void rtl_fe_mcast_l3_work(struct work_struct *work)
 
 	list_for_each_entry_safe(ev, ev_next, &local_ev, list) {
 		list_del(&ev->list);
-		rtl_fe_mcast_l3_process_event(l3, ev);
+		if (atomic_read(&l3->desynced)) {
+			if (ev->mfc)
+				mr_cache_put(ev->mfc);
+			kfree(ev);
+		} else {
+			rtl_fe_mcast_l3_process_event(l3, ev);
+		}
 	}
 
 	list_for_each_entry_safe(flow, next, &fe->mcast_l3_flows,
@@ -1036,7 +1062,9 @@ static unsigned int rtl_fe_mcast_l3_hook_v4(void *priv, struct sk_buff *skb,
 	const struct rtl9617c_bridge_frame *ext;
 	const struct iphdr *iph;
 
-	if (!rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
+	if (!READ_ONCE(l3->ready) || READ_ONCE(l3->stopping) ||
+	    atomic_read(&l3->desynced) ||
+	    !rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
 	    !rtl_fe_has_bindings(l3->fe) || !atomic_read(&l3->route_count))
 		return NF_ACCEPT;
 	if (!state->in || !state->out || skb_is_gso(skb) ||
@@ -1085,7 +1113,9 @@ static unsigned int rtl_fe_mcast_l3_hook_v6(void *priv, struct sk_buff *skb,
 	const struct ipv6hdr *ip6h;
 	unsigned int i;
 
-	if (!rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
+	if (!READ_ONCE(l3->ready) || READ_ONCE(l3->stopping) ||
+	    atomic_read(&l3->desynced) ||
+	    !rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
 	    !rtl_fe_has_bindings(l3->fe) || !atomic_read(&l3->route_count))
 		return NF_ACCEPT;
 	if (!state->in || !state->out || skb_is_gso(skb) ||
@@ -1134,7 +1164,7 @@ static int rtl_fe_mcast_l3_fib_event(struct notifier_block *nb,
 	struct fib_notifier_info *info = ptr;
 	struct rtl_fe_mcast_l3_ev *ev;
 
-	if (READ_ONCE(l3->stopping))
+	if (READ_ONCE(l3->stopping) || atomic_read(&l3->desynced))
 		return NOTIFY_DONE;
 	if (info->family != RTNL_FAMILY_IPMR &&
 	    info->family != RTNL_FAMILY_IP6MR)
@@ -1152,8 +1182,10 @@ static int rtl_fe_mcast_l3_fib_event(struct notifier_block *nb,
 	}
 
 	ev = kzalloc(sizeof(*ev), GFP_ATOMIC);
-	if (!ev)
+	if (!ev) {
+		rtl_fe_mcast_l3_desync(l3);
 		return NOTIFY_DONE;
+	}
 
 	ev->event = event;
 	ev->family = info->family;
@@ -1179,8 +1211,25 @@ static int rtl_fe_mcast_l3_fib_event(struct notifier_block *nb,
 	spin_lock_bh(&l3->ev_lock);
 	list_add_tail(&ev->list, &l3->events);
 	spin_unlock_bh(&l3->ev_lock);
-	mod_delayed_work(system_wq, &l3->work, 0);
+	if (READ_ONCE(l3->ready))
+		mod_delayed_work(system_wq, &l3->work, 0);
 	return NOTIFY_DONE;
+}
+
+static void rtl_fe_mcast_l3_discard_events(struct rtl_fe_mcast_l3 *l3)
+{
+	struct rtl_fe_mcast_l3_ev *ev, *next;
+	LIST_HEAD(events);
+
+	spin_lock_bh(&l3->ev_lock);
+	list_splice_init(&l3->events, &events);
+	spin_unlock_bh(&l3->ev_lock);
+	list_for_each_entry_safe(ev, next, &events, list) {
+		list_del(&ev->list);
+		if (ev->mfc)
+			mr_cache_put(ev->mfc);
+		kfree(ev);
+	}
 }
 
 static void rtl_fe_mcast_l3_fib_aborted(struct notifier_block *nb)
@@ -1188,7 +1237,11 @@ static void rtl_fe_mcast_l3_fib_aborted(struct notifier_block *nb)
 	struct rtl_fe_mcast_l3 *l3 = container_of(nb, struct rtl_fe_mcast_l3,
 						  fib_nb);
 
-	rtl_fe_mcast_l3_invalidate(l3->fe, true);
+	/* A failed initial FIB dump may be retried; drop its stale events. */
+	if (!READ_ONCE(l3->ready))
+		rtl_fe_mcast_l3_discard_events(l3);
+	else
+		rtl_fe_mcast_l3_desync(l3);
 }
 
 static int rtl_fe_mcast_l3_netdev_event(struct notifier_block *nb,
@@ -1267,9 +1320,10 @@ static int rtl_fe_mcast_l3_show(struct seq_file *s, void *unused)
 
 	rtnl_lock();
 	mutex_lock(&fe->lock);
-	seq_printf(s, "enabled=%u mcast_hw=%u routes=%d learned=%llu updates=%llu rejects=%llu drops=%llu\n",
+	seq_printf(s, "enabled=%u mcast_hw=%u desynced=%d routes=%d learned=%llu updates=%llu rejects=%llu drops=%llu\n",
 		   fe->enabled, rtl_fe_mcast_hw_enabled(),
-		   atomic_read(&l3->route_count), l3->learned, l3->updates,
+		   atomic_read(&l3->desynced), atomic_read(&l3->route_count),
+		   l3->learned, l3->updates,
 		   l3->rejects, l3->drops);
 
 	list_for_each_entry(vif, &l3->vifs, list) {
@@ -1400,13 +1454,19 @@ struct rtl_fe_mcast_l3 *rtl_fe_mcast_l3_start(struct rtl_fe *fe)
 	if (ret)
 		goto err_netdev;
 
+	WRITE_ONCE(l3->ready, true);
+	mod_delayed_work(system_wq, &l3->work, 0);
 	return l3;
 
 err_netdev:
+	WRITE_ONCE(l3->stopping, true);
 	unregister_netdevice_notifier(&l3->netdev_nb);
 err_nf:
+	WRITE_ONCE(l3->stopping, true);
 	nf_unregister_net_hooks(&init_net, l3->hooks, ARRAY_SIZE(l3->hooks));
 err_free:
+	cancel_delayed_work_sync(&l3->work);
+	rtl_fe_mcast_l3_discard_events(l3);
 	kfree(l3);
 	return ERR_PTR(ret);
 }

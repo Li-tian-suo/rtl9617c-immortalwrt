@@ -18,7 +18,7 @@ start_service() {
 
 	procd_open_instance
 	procd_set_param command "$PROG" serve --host "$host" --port "$port"
-	[ -n "$workers" ] && procd_append_param --workers "$workers"
+	[ -n "$workers" ] && procd_append_param command --workers "$workers"
 	procd_set_param respawn
 	procd_set_param stdout 1
 	procd_set_param stderr 1

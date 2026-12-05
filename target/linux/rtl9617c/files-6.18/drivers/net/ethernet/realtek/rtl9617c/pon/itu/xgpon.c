@@ -121,6 +121,7 @@ void rtl_pon_xgpon_stop_locked(struct rtl9617c_pon *pon)
 	if (pon->mode == RTL_PON_XGPON || pon->mode == RTL_PON_XGSPON) {
 		rtl_pon_dying_gasp_stop(pon);
 		pon->xgpon_auto_recover = false;
+		pon->xgpon_auto_failures = 0;
 		pon->xgpon_recover = false;
 		pon->xgpon_recovery_retries = 0;
 		cancel_delayed_work(&pon->xgpon_recovery_work);
@@ -185,6 +186,8 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
 		ret = -EAGAIN;
 		goto unlock;
 	}
+	/* Explicit activation passed all prerequisites. */
+	pon->xgpon_auto_recover = true;
 	pon->xgpon_enabled = true;
 	pon->xgpon_omcc_ready = false;
 	pon->xgpon_activation_error = 0;
@@ -207,13 +210,23 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
 	if (ret) {
 		pon->xgpon_enabled = false;
 		pon->xgpon_activation_error = ret;
+		writel(0, pon->mac + RTL_XGTC_400C);
+		rtl_pon_update(pon->top_irq + 4, BIT(0), 0);
 		rtl_pon_update(pon->serdes_init, BIT(4), 0);
 		gpiod_set_value_cansleep(pon->tx_disable, 1);
 		netif_carrier_off(pon->omci_device);
+		if (!pon->xgpon_rogue_pending) {
+			if (!pon->xgpon_auto_failures)
+				pon->xgpon_auto_failures = 1;
+			mod_delayed_work(system_wq, &pon->xgpon_health_work,
+					 msecs_to_jiffies(5000));
+		} else {
+			pon->xgpon_auto_recover = false;
+		}
 		goto unlock;
 	}
 	pon->xgpon_last_state = readl(pon->mac + RTL_XGTC_4D30) & 7;
-	pon->xgpon_auto_recover = true;
+	pon->xgpon_auto_failures = 0;
 	pon->xgpon_recovery_retries = 0;
 	rtl_xgpon_active(&io, true, pon->mode == RTL_PON_XGSPON);
 	msleep(1);

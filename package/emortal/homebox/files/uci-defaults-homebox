@@ -1,12 +1,19 @@
 #!/bin/sh
-# Open firewall LAN access to homebox web UI (port 3300)
+# Open LAN access to the configured Homebox port on first boot.
+port="$(uci -q get homebox.general.port)"
+case "$port" in
+	''|*[!0-9]*) port=3300 ;;
+esac
+[ "$port" -ge 1 ] 2>/dev/null && [ "$port" -le 65535 ] 2>/dev/null || port=3300
+rule="$(uci -q show firewall | sed -n "s/^firewall\.\(.*\)\.name='Allow-Homebox'$/\1/p" | head -n 1)"
+[ -n "$rule" ] || rule=homebox_lan
 uci -q batch <<-EOF
-	add firewall rule
-	set firewall.@rule[-1].name='Allow-Homebox'
-	set firewall.@rule[-1].src='lan'
-	set firewall.@rule[-1].dest_port='3300'
-	set firewall.@rule[-1].proto='tcp'
-	set firewall.@rule[-1].target='ACCEPT'
+	set firewall.$rule=rule
+	set firewall.$rule.name='Allow-Homebox'
+	set firewall.$rule.src='lan'
+	set firewall.$rule.dest_port='$port'
+	set firewall.$rule.proto='tcp'
+	set firewall.$rule.target='ACCEPT'
 	commit firewall
 EOF
-exit 0
+exit $?
