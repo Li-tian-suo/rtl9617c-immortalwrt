@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       profiles:
-        description: "Devices to build (comma separated, empty = both)"
+        description: "Devices to build (comma separated, empty = TYFZA1 + PT1500-H10)"
         required: false
         default: ""
         type: string
@@ -23,6 +23,11 @@ on:
       - 'feeds.conf.default'
   schedule:
     - cron: "0 18 * * 5" # weekly build every Saturday 02:00 CST
+
+# A new default-profile push replaces an older build of the same branch/profile.
+concurrency:
+  group: rtl9617c-${{ github.ref }}-${{ inputs.profiles || 'default' }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
