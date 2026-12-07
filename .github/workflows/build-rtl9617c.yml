@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       profiles:
-        description: "Devices to build (comma separated, empty = TYFZA1 + PT1500-H10)"
+        description: "Devices to build (comma separated, empty = TYFZA1 + PT1500-H10 + PT1570-H10-CU)"
         required: false
         default: ""
         type: string
@@ -42,7 +42,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    name: Build ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500' }}
+    name: Build ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500-H10 + PT1570-H10-CU' }}
     timeout-minutes: 360
 
     steps:
@@ -115,7 +115,7 @@ jobs:
             IFS=',' read -ra P <<< "$BUILD_PROFILES"
             for p in "${P[@]}"; do
               case "$p" in
-                tianyi_tyfza1_2p5g|youhua_pt1500_h10_2p5g|youhua_pt1500_h01_2p5g|youhua_pt1570_h10_cu_2p5g) ;;
+                youhua_pt1500_h10_2p5g|youhua_pt1500_h01_2p5g|youhua_pt1570_h10_cu_2p5g|tianyi_tyfza1_2p5g|tianyi_tyfza1_4ge|tianyi_tyfza1_2p5g_asic|tianyi_tyfza1_4ge_asic|youhua_pt1570_r10_4ge) ;;
                 *) echo "::error::Unknown profile: $p"; exit 1 ;;
               esac
               printf 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_%s=y\n' "$p" >> .config
@@ -203,7 +203,7 @@ jobs:
           gh release create "$TAG" \
             --title "RTL9617C Firmware $TAG" \
             --notes "Automated build.
-          Devices: TYFZA1 + PT1500-H10
+          Devices: ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500-H10 + PT1570-H10-CU' }}
           Commit: ${{ github.sha }}
           Use *-squashfs-sysupgrade.itb for upgrade, *-initramfs-recovery.itb for recovery." \
             artifact/*
