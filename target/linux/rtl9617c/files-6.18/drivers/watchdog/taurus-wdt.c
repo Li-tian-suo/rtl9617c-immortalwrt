@@ -320,6 +320,8 @@ static int taurus_wdt_probe(struct platform_device *pdev)
 	if (!res)
 		return -EINVAL;
 	wdt->regs_size = resource_size(res);
+	if (wdt->regs_size < TAURUS_WDT_INT_0 + sizeof(u32))
+		return -EINVAL;
 	wdt->regs = devm_ioremap(&pdev->dev, res->start, wdt->regs_size);
 	if (!wdt->regs)
 		return -ENOMEM;
@@ -379,6 +381,7 @@ static int taurus_wdt_probe(struct platform_device *pdev)
 		return ret;
 
 	watchdog_set_nowayout(wdt_device, nowayout);
+	watchdog_stop_ping_on_suspend(wdt_device);
 	watchdog_set_drvdata(wdt_device, wdt);
 
 	wdt->clk = devm_clk_get_enabled(&pdev->dev, NULL);
@@ -433,13 +436,14 @@ static void taurus_wdt_remove(struct platform_device *pdev)
 	struct taurus_wdt *wdt = platform_get_drvdata(pdev);
 	unsigned long flags;
 
+	/* Unregister first, synchronizing core pings before touching the hardware. */
+	watchdog_unregister_device(&wdt->wdt_device);
 	taurus_wdt_stop(&wdt->wdt_device);
 	spin_lock_irqsave(&wdt->io_lock, flags);
 	taurus_wdt_writereg(wdt, TAURUS_WDT_IE_0, 0);
 	spin_unlock_irqrestore(&wdt->io_lock, flags);
 	if (wdt->irq >= 0)
 		devm_free_irq(&pdev->dev, wdt->irq, pdev);
-	watchdog_unregister_device(&wdt->wdt_device);
 }
 
 static int __maybe_unused taurus_wdt_suspend(struct device *dev)

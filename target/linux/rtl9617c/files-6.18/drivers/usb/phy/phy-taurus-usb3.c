@@ -325,7 +325,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 	struct resource *res;
 	int ret = 0;
 	const char *size, *addr, *val, *ver;
-	int addr_size, data_size;
+	int addr_size, data_size, i;
 	const struct usb3_phy_data *driver_data;
 
 	taurus_usb_phy = devm_kzalloc(dev, sizeof(*taurus_usb_phy), GFP_KERNEL);
@@ -344,20 +344,14 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 
 	taurus_usb_phy->vbus = devm_gpiod_get_optional(dev, "usb-vbus",
 						      GPIOD_OUT_LOW);
-	if (IS_ERR(taurus_usb_phy->vbus)) {
-		if (PTR_ERR(taurus_usb_phy->vbus) == -EPROBE_DEFER)
-			return -EPROBE_DEFER;
-		dev_info(dev, "USB3-port VBUS GPIO get failed, ignored\n");
-		taurus_usb_phy->vbus = NULL;
-	}
+	if (IS_ERR(taurus_usb_phy->vbus))
+		return dev_err_probe(dev, PTR_ERR(taurus_usb_phy->vbus),
+				     "failed to get USB3 VBUS GPIO\n");
 
 	taurus_usb_phy->bus_clk = devm_clk_get_optional_enabled(dev, NULL);
-	if (IS_ERR(taurus_usb_phy->bus_clk)) {
-		if (PTR_ERR(taurus_usb_phy->bus_clk) == -EPROBE_DEFER)
-			return -EPROBE_DEFER;
-		dev_info(dev, "get usb bus clk failed and just ignored\n");
-		taurus_usb_phy->bus_clk = NULL;
-	}
+	if (IS_ERR(taurus_usb_phy->bus_clk))
+		return dev_err_probe(dev, PTR_ERR(taurus_usb_phy->bus_clk),
+				     "failed to enable USB3 bus clock\n");
 	driver_data = of_device_get_match_data(dev);
 	taurus_usb_phy->auto_cal = (int)driver_data->auto_cal;
 	taurus_usb_phy->support_xtal_40 = (int)driver_data->support_xtal_40;
@@ -455,6 +449,16 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 		if (IS_ERR(taurus_usb_phy->serdes_regbase))
 			return PTR_ERR(taurus_usb_phy->serdes_regbase);
 	}
+
+	/* The DT supplies register indices; validate them before MMIO writes. */
+	if (resource_size(res) < sizeof(u32))
+		return -EINVAL;
+	for (i = 0; i < phy_data->size; i++)
+		if ((u32)phy_data->addr[i] * sizeof(u32) >
+		    resource_size(res) - sizeof(u32))
+			return dev_err_probe(dev, -EINVAL, "USB3 PHY register out of range\n");
+	if (taurus_usb_phy->auto_cal && resource_size(res) < 0x20 * sizeof(u32))
+		return -EINVAL;
 
 	platform_set_drvdata(pdev, taurus_usb_phy);
 	ret = taurus_usb3_host_reset(taurus_usb_phy);

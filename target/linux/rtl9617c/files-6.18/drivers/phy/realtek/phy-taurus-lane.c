@@ -198,6 +198,7 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
 	u32 ctrl_en_set_m, ctrl_en_clr_m;
 	u32 pwr_en_set_m, pwr_en_clr_m, pwr_dis_set_m;
 	u32 ctrl_v, pwr_v;
+	int ret;
 
 	switch (lane->id) {
 	case TAURUS_PHY_S0_PCIE0:
@@ -305,6 +306,15 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
 
 	mutex_lock(&core->lock);
 
+	/* Resolve optional lane MMIO before changing shared power controls. */
+	if (enable && lane->serdes_size) {
+		ret = taurus_lane_serdes_config(lane, false);
+		if (ret) {
+			mutex_unlock(&core->lock);
+			return ret;
+		}
+	}
+
 	if (core->glb) {
 		if (enable) {
 			regmap_update_bits(core->glb, core->ctrl_off,
@@ -336,12 +346,14 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
 		writel(pwr_v, core->reg_pwr);
 	}
 
+	ret = 0;
+	if (enable && lane->serdes_size)
+		ret = taurus_lane_serdes_config(lane, true);
+	if (!ret)
+		ret = taurus_lane_sgmii_config(lane, enable);
 	mutex_unlock(&core->lock);
 
-	taurus_lane_serdes_config(lane, enable);
-	taurus_lane_sgmii_config(lane, enable);
-
-	return 0;
+	return ret;
 }
 
 static int taurus_lane_power_on(struct phy *p)
@@ -368,7 +380,7 @@ static int taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
 				     struct taurus_lane *p)
 {
 	u64 serdes[2];
-	int ret, size, cnt;
+	int ret, size, cnt, i;
 
 	ret = of_property_read_u64_array(np, "serdes-reg", serdes, 2);
 	if (ret) {
@@ -384,6 +396,9 @@ static int taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
 	p->serdes_addr = serdes[0];
 	p->serdes_size = serdes[1];
 	p->serdes_base = NULL;
+	if (!p->serdes_addr || p->serdes_size < sizeof(u32) ||
+	    !IS_ALIGNED(p->serdes_addr, sizeof(u32)))
+		return -EINVAL;
 
 	size = sizeof(struct taurus_lane_cfg);
 	p->cfg_cnt = of_property_count_elems_of_size(np, "serdes-cfg", size);
@@ -397,11 +412,23 @@ static int taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
 						cnt);
 		if (ret)
 			return ret;
+		for (i = 0; i < p->cfg_cnt; i++) {
+			phys_addr_t off;
+
+			if (p->cfg[i].addr < p->serdes_addr)
+				return -EINVAL;
+			off = (phys_addr_t)p->cfg[i].addr - p->serdes_addr;
+			if (!IS_ALIGNED(off, sizeof(u32)) ||
+			    off > p->serdes_size - sizeof(u32))
+				return -EINVAL;
+		}
 	} else {
 		if (of_find_property(np, "serdes-cfg", NULL))
 			return p->cfg_cnt < 0 ? p->cfg_cnt : -EINVAL;
 		p->cfg_cnt = 0;
 		p->cfg = NULL;
+		if (p->id == TAURUS_PHY_S3_SGMII && p->serdes_size < 0x20)
+			return -EINVAL;
 	}
 	return 0;
 }
