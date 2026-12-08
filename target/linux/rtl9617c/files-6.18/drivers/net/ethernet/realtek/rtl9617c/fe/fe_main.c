@@ -3567,6 +3567,9 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
 		if (ret)
 			return ret;
 	}
+	/* A failed delete may outlive a successful hardware restore. */
+	if (!list_empty(&fe->flows))
+		return -EBUSY;
 	ret = rtl_fe_prepare(fe);
 	if (ret) {
 		int restore_ret = rtl_fe_restore(fe);
