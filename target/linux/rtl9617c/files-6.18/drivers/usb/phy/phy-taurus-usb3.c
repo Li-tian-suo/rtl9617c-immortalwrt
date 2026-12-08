@@ -5,6 +5,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/phy/phy.h>
@@ -62,6 +63,8 @@ struct taurus_usb3_phy {
 	int auto_cal;
 	int support_xtal_40;
 	struct clk *bus_clk;
+	struct mutex power_lock;
+	bool serdes_powered;
 	spinlock_t lock;
 };
 
@@ -86,9 +89,12 @@ static int taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
 	unsigned long flags;
 	int ret;
 
+	if (taurus_phy->serdes_powered)
+		return 0;
 	ret = phy_power_on(taurus_phy->serdes_phy);
 	if (ret)
 		return ret;
+	taurus_phy->serdes_powered = true;
 	msleep(20);
 
 	spin_lock_irqsave(&taurus_phy->lock, flags);
@@ -174,8 +180,12 @@ static int taurus_usb3_phy_init(struct usb_phy *phy)
 	u8 *addr = taurus_phy->phy_data->addr;
 	u16 *data = taurus_phy->phy_data->data;
 	int size = taurus_phy->phy_data->size;
-	int index;
+	int index, ret;
 
+	mutex_lock(&taurus_phy->power_lock);
+	ret = taurus_usb3_host_reset(taurus_phy);
+	if (ret)
+		goto unlock;
 	dev_info(phy->dev, "USB3 PHY version: %s\n", taurus_phy->phy_data->ver);
 
 	for (index = 0; index < size; index++)
@@ -188,15 +198,25 @@ static int taurus_usb3_phy_init(struct usb_phy *phy)
 
 	if (taurus_phy->auto_cal)
 		taurus_usb3_phy_calibration(taurus_phy);
-
-	return 0;
+unlock:
+	mutex_unlock(&taurus_phy->power_lock);
+	return ret;
 }
 
 static void taurus_usb3_phy_shutdown(struct usb_phy *phy)
 {
 	struct taurus_usb3_phy *taurus_phy = (struct taurus_usb3_phy *)phy;
 
-	phy_power_off(taurus_phy->serdes_phy);
+	mutex_lock(&taurus_phy->power_lock);
+	if (taurus_phy->serdes_powered) {
+		int ret = phy_power_off(taurus_phy->serdes_phy);
+
+		if (!ret)
+			taurus_phy->serdes_powered = false;
+		else
+			dev_warn(phy->dev, "USB3 PHY power-off failed: %d\n", ret);
+	}
+	mutex_unlock(&taurus_phy->power_lock);
 }
 
 static int taurus_usb3_phy_set_suspend(struct usb_phy *phy, int suspend)
@@ -353,6 +373,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 	taurus_usb_phy->phy.type = USB_PHY_TYPE_USB3;
 
 	spin_lock_init(&taurus_usb_phy->lock);
+	mutex_init(&taurus_usb_phy->power_lock);
 
 	phy_data = devm_kzalloc(dev, sizeof(*phy_data), GFP_KERNEL);
 	if (!phy_data)
@@ -442,7 +463,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 
 	ret = usb_add_phy_dev(&taurus_usb_phy->phy);
 	if (ret)
-		phy_power_off(taurus_usb_phy->serdes_phy);
+		taurus_usb3_phy_shutdown(&taurus_usb_phy->phy);
 
 err:
 	return ret;
@@ -453,6 +474,7 @@ static void taurus_usb3_phy_remove(struct platform_device *pdev)
 	struct taurus_usb3_phy *taurus_usb_phy = platform_get_drvdata(pdev);
 
 	usb_remove_phy(&taurus_usb_phy->phy);
+	taurus_usb3_phy_shutdown(&taurus_usb_phy->phy);
 }
 
 static const struct of_device_id usbphy_taurus_dt_match[] = {

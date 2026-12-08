@@ -168,7 +168,7 @@ static int rtl_ni_ge_read_cnt_ro(struct rtl9617c_ni *ni, u32 access_reg,
 	return 0;
 }
 
-static void rtl_ni_ge_snapshot_read(struct rtl9617c_ni *ni, unsigned int port,
+static int rtl_ni_ge_snapshot_read(struct rtl9617c_ni *ni, unsigned int port,
 				    u64 v[16])
 {
 	static const u8 rx_ids[10] = {
@@ -178,17 +178,21 @@ static void rtl_ni_ge_snapshot_read(struct rtl9617c_ni *ni, unsigned int port,
 		0x00, 0x01, 0x02, 0x07, 0x08, 0x18,
 	};
 	unsigned int i;
+	int ret;
 
 	for (i = 0; i < ARRAY_SIZE(rx_ids); i++) {
-		if (rtl_ni_ge_read_cnt_ro(ni, RTL_NI_RXMIB_ACCESS, port,
-					  rx_ids[i], &v[i]))
-			v[i] = 0;
+		ret = rtl_ni_ge_read_cnt_ro(ni, RTL_NI_RXMIB_ACCESS, port,
+					   rx_ids[i], &v[i]);
+		if (ret)
+			return ret;
 	}
 	for (i = 0; i < ARRAY_SIZE(tx_ids); i++) {
-		if (rtl_ni_ge_read_cnt_ro(ni, RTL_NI_TXMIB_ACCESS, port,
-					  tx_ids[i], &v[10 + i]))
-			v[10 + i] = 0;
+		ret = rtl_ni_ge_read_cnt_ro(ni, RTL_NI_TXMIB_ACCESS, port,
+					   tx_ids[i], &v[10 + i]);
+		if (ret)
+			return ret;
 	}
+	return 0;
 }
 
 static int rtl_ni_p6_read_cnt(struct rtl9617c_ni *ni, u32 cnt_id, u64 *val)
@@ -220,10 +224,12 @@ static int rtl_ni_mib_p6_update_locked(struct rtl9617c_ni *ni)
 
 	lockdep_assert_held(&ni->mib_lock);
 
-	regmap_update_bits(ni->regs, RTL_NI_XGE_MAC_CFG_COM,
-			   RTL_NI_XGE_MAC_CFG_COM_CLR_ON_RD |
-			   RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN,
-			   RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN);
+	ret = regmap_update_bits(ni->regs, RTL_NI_XGE_MAC_CFG_COM,
+				 RTL_NI_XGE_MAC_CFG_COM_CLR_ON_RD |
+				 RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN,
+				 RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN);
+	if (ret)
+		return ret;
 
 	for (id = 0; id < RTL_NI_XGE_MIB_COUNTERS; id++) {
 		u64 raw, delta;
@@ -369,12 +375,15 @@ int rtl_ni_mib_port_stats64(struct rtl9617c_ni *ni, unsigned int port,
 {
 	struct rtl_ni_mib_stats_cache *c;
 	u64 v[16];
+	int ret;
 
 	if (!ni || !stats || (port >= RTL_NI_GE_PORTS && port != RTL_NI_PORT_PON))
 		return -EINVAL;
 
 	lockdep_assert_held(&ni->mib_lock);
-	rtl_ni_ge_snapshot_read(ni, port, v);
+	ret = rtl_ni_ge_snapshot_read(ni, port, v);
+	if (ret)
+		return ret;
 	rtl_ni_mib_record_ge(port, v);
 	c = &rtl_ni_stats_cache[port];
 	*stats = c->stats;
@@ -393,7 +402,9 @@ int rtl_ni_mib_update(struct rtl9617c_ni *ni, unsigned int port)
 		return -EINVAL;
 
 	lockdep_assert_held(&ni->mib_lock);
-	rtl_ni_ge_snapshot_read(ni, port, pre);
+	ret = rtl_ni_ge_snapshot_read(ni, port, pre);
+	if (ret)
+		return ret;
 	ret = rtl_ni_mib_read_raw(ni, port, raw);
 	if (ret)
 		return ret;
@@ -404,7 +415,9 @@ int rtl_ni_mib_update(struct rtl9617c_ni *ni, unsigned int port)
 	if (rtl_ni_stats_cache[port].ge_clr_on_rd) {
 		rtl_ni_mib_record_ge(port, pre);
 	} else {
-		rtl_ni_ge_snapshot_read(ni, port, post);
+		ret = rtl_ni_ge_snapshot_read(ni, port, post);
+		if (ret)
+			return ret;
 		rtl_ni_mib_record_ge(port, post);
 	}
 
