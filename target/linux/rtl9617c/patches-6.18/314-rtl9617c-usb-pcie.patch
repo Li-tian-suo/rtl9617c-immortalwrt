@@ -22,6 +22,8 @@ provided via files-6.18, into the PCI subsystem.
 Signed-off-by: lyq1996 <lyq123233@163.com>
 
 diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
+--- a/drivers/usb/phy/Kconfig
++++ b/drivers/usb/phy/Kconfig
 @@ -160,4 +160,18 @@
  	  Provides read/write operations to the ULPI phy register set for
  	  controllers with a viewport register (e.g. Chipidea/ARC controllers).
@@ -42,6 +44,8 @@ diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
 +
  endmenu
 diff --git a/drivers/usb/phy/Makefile b/drivers/usb/phy/Makefile
+--- a/drivers/usb/phy/Makefile
++++ b/drivers/usb/phy/Makefile
 @@ -22,3 +22,5 @@
  obj-$(CONFIG_USB_ULPI)			+= phy-ulpi.o
  obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
@@ -49,6 +53,8 @@ diff --git a/drivers/usb/phy/Makefile b/drivers/usb/phy/Makefile
 +obj-$(CONFIG_PHY_REALTEK_TAURUS_USB2)	+= phy-taurus-usb2.o
 +obj-$(CONFIG_PHY_REALTEK_TAURUS_USB3)	+= phy-taurus-usb3.o
 diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
+--- a/drivers/pci/controller/dwc/Kconfig
++++ b/drivers/pci/controller/dwc/Kconfig
 @@ -366,6 +366,13 @@
  	  Enables support for the DesignWare PCIe controller in the
  	  Rockchip SoC (except RK3399) to work in endpoint mode.
@@ -64,6 +70,8 @@ diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kco
  	tristate "Samsung Exynos PCIe controller"
  	depends on ARCH_EXYNOS || COMPILE_TEST
 diff --git a/drivers/pci/controller/dwc/Makefile b/drivers/pci/controller/dwc/Makefile
+--- a/drivers/pci/controller/dwc/Makefile
++++ b/drivers/pci/controller/dwc/Makefile
 @@ -54,3 +54,4 @@
  obj-$(CONFIG_ARM64) += pcie-tegra194-acpi.o
  endif

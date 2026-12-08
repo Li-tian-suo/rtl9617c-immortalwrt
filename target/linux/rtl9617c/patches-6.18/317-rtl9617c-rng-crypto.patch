@@ -22,6 +22,8 @@ files-6.18, and hook the directory into the crypto subsystem.
 Signed-off-by: lyq1996 <lyq123233@163.com>
 
 diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
+--- a/drivers/char/hw_random/Kconfig
++++ b/drivers/char/hw_random/Kconfig
 @@ -615,6 +615,12 @@
  
  	  If unsure, say Y.
@@ -36,6 +38,8 @@ diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
  
  config UML_RANDOM
 diff --git a/drivers/char/hw_random/Makefile b/drivers/char/hw_random/Makefile
+--- a/drivers/char/hw_random/Makefile
++++ b/drivers/char/hw_random/Makefile
 @@ -52,3 +52,4 @@
  obj-$(CONFIG_HW_RANDOM_POLARFIRE_SOC) += mpfs-rng.o
  obj-$(CONFIG_HW_RANDOM_ROCKCHIP) += rockchip-rng.o

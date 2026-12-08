@@ -1,0 +1,339 @@
+Subject: [PATCH] rtl9617c system peripherals
+
+Consolidate independent subsystem integration changes in their original order.
+Original patch metadata is retained below.
+
+305-rtl9617c-system-drivers.patch
+Subject: [PATCH] rtl9617c system drivers
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+305-serial.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] serial: add Realtek Taurus UART controller driver
+
+Hook the Taurus UART controller driver, provided via files-6.18,
+into the serial subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+306-watchdog.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] watchdog: add Realtek Taurus watchdog driver
+
+Hook the Taurus watchdog driver, provided via files-6.18, into the
+watchdog subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+307-thermal.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] thermal: add Realtek Taurus thermal sensor driver
+
+Hook the Taurus thermal sensor driver, provided via files-6.18,
+into the thermal subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+308-rtl9617c-i2c-spi.patch
+Subject: [PATCH] rtl9617c i2c spi
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+308-i2c.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] i2c: add Realtek Taurus I2C controller driver
+
+Hook the Taurus I2C controller driver, provided via files-6.18,
+into the i2c subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+309-spi.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] spi: add Realtek Taurus QSPI controller driver
+
+Hook the Taurus QSPI controller driver, provided via files-6.18,
+into the spi subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+311-rtl9617c-reset-soc-otp.patch
+Subject: [PATCH] rtl9617c reset soc otp
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+311-reset.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] reset: add Realtek Taurus reset controller driver
+
+Hook the Taurus reset controller driver, provided via files-6.18,
+into the reset subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+312-soc.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] soc: add Realtek Taurus SoC identification and spare registers drivers
+
+Add the Kconfig and Makefile glue for the Taurus SoC identification and
+spare register drivers provided via files-6.18.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+313-otp.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] nvmem: add Realtek Taurus OTP controller driver
+
+Hook the Taurus OTP nvmem driver, provided via files-6.18, into the
+nvmem subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+--- a/drivers/tty/serial/Kconfig
++++ b/drivers/tty/serial/Kconfig
+@@ -1486,6 +1486,21 @@
+ 	  Say 'Y' here if you wish to use the RDA8810PL UART as the system
+ 	  console. Only earlycon is implemented currently.
+ 
++config SERIAL_REALTEK_TAURUS
++	tristate "Realtek Taurus UART"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select SERIAL_CORE
++	help
++	  Driver for the UARTs of Realtek Taurus SoCs.
++
++config SERIAL_REALTEK_TAURUS_CONSOLE
++	bool "Console on Realtek Taurus UART"
++	depends on SERIAL_REALTEK_TAURUS=y
++	select SERIAL_CORE_CONSOLE
++	select SERIAL_EARLYCON
++	help
++	  Serial console and earlycon on the Taurus UART.
++
+ config SERIAL_MILBEAUT_USIO
+ 	tristate "Milbeaut USIO/UART serial port support"
+ 	depends on ARCH_MILBEAUT || (COMPILE_TEST && OF)
+diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
+--- a/drivers/tty/serial/Makefile
++++ b/drivers/tty/serial/Makefile
+@@ -70,6 +70,7 @@
+ obj-$(CONFIG_SERIAL_QCOM_GENI)		+= qcom_geni_serial.o
+ obj-$(CONFIG_SERIAL_QE)			+= ucc_uart.o
+ obj-$(CONFIG_SERIAL_RDA)		+= rda-uart.o
++obj-$(CONFIG_SERIAL_REALTEK_TAURUS)	+= serial-taurus.o
+ obj-$(CONFIG_SERIAL_RP2)		+= rp2.o
+ obj-$(CONFIG_SERIAL_RSCI)		+= rsci.o
+ obj-$(CONFIG_SERIAL_SA1100)		+= sa1100.o
+diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
+--- a/drivers/watchdog/Kconfig
++++ b/drivers/watchdog/Kconfig
+@@ -1076,6 +1076,13 @@
+ 
+ 	  When built as a module this will be called realtek_otto_wdt.
+ 
++config REALTEK_TAURUS_WATCHDOG
++	tristate "Realtek Taurus watchdog"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select WATCHDOG_CORE
++	help
++	  Peripheral watchdog driver for Realtek Taurus SoCs.
++
+ config SPRD_WATCHDOG
+ 	tristate "Spreadtrum watchdog support"
+ 	depends on ARCH_SPRD || COMPILE_TEST
+diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+--- a/drivers/watchdog/Makefile
++++ b/drivers/watchdog/Makefile
+@@ -185,6 +185,7 @@
+ obj-$(CONFIG_PIC32_WDT) += pic32-wdt.o
+ obj-$(CONFIG_PIC32_DMT) += pic32-dmt.o
+ obj-$(CONFIG_REALTEK_OTTO_WDT) += realtek_otto_wdt.o
++obj-$(CONFIG_REALTEK_TAURUS_WATCHDOG) += taurus-wdt.o
+ 
+ # PARISC Architecture
+ 
+diff --git a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
+--- a/drivers/thermal/Kconfig
++++ b/drivers/thermal/Kconfig
+@@ -495,6 +495,13 @@
+ 	  Support for the Spreadtrum thermal sensor driver in the Linux thermal
+ 	  framework.
+ 
++config REALTEK_TAURUS_THERMAL
++	bool "Realtek Taurus SoC temperature sensor"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select THERMAL_OF
++	help
++	  Temperature sensor of the Realtek Taurus SoCs.
++
+ config KHADAS_MCU_FAN_THERMAL
+ 	tristate "Khadas MCU controller FAN cooling support"
+ 	depends on OF
+diff --git a/drivers/thermal/Makefile b/drivers/thermal/Makefile
+--- a/drivers/thermal/Makefile
++++ b/drivers/thermal/Makefile
+@@ -65,6 +65,7 @@
+ obj-$(CONFIG_UNIPHIER_THERMAL)	+= uniphier_thermal.o
+ obj-$(CONFIG_AMLOGIC_THERMAL)     += amlogic_thermal.o
+ obj-$(CONFIG_SPRD_THERMAL)	+= sprd_thermal.o
++obj-$(CONFIG_REALTEK_TAURUS_THERMAL)	+= taurus-thermal.o
+ obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
+ obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
+ obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
+diff --git a/drivers/i2c/busses/Kconfig b/drivers/i2c/busses/Kconfig
+--- a/drivers/i2c/busses/Kconfig
++++ b/drivers/i2c/busses/Kconfig
+@@ -1103,6 +1103,13 @@
+ 	  This driver can also be built as a module. If so, the module will
+ 	  be called i2c-rtl9300.
+ 
++config I2C_REALTEK_TAURUS
++	tristate "Realtek Taurus I2C controller"
++	depends on ARCH_REALTEK_TAURUS && OF
++	help
++	  I2C controller of the Realtek Taurus SoCs. It carries the optical
++	  front end (BOSA).
++
+ config I2C_RZV2M
+ 	tristate "Renesas RZ/V2M adapter"
+ 	depends on ARCH_RENESAS || COMPILE_TEST
+diff --git a/drivers/i2c/busses/Makefile b/drivers/i2c/busses/Makefile
+--- a/drivers/i2c/busses/Makefile
++++ b/drivers/i2c/busses/Makefile
+@@ -103,6 +103,7 @@
+ obj-$(CONFIG_I2C_QUP)		+= i2c-qup.o
+ obj-$(CONFIG_I2C_RIIC)		+= i2c-riic.o
+ obj-$(CONFIG_I2C_RK3X)		+= i2c-rk3x.o
++obj-$(CONFIG_I2C_REALTEK_TAURUS)	+= i2c-taurus.o
+ obj-$(CONFIG_I2C_RTL9300)	+= i2c-rtl9300.o
+ obj-$(CONFIG_I2C_RZV2M)		+= i2c-rzv2m.o
+ obj-$(CONFIG_I2C_S3C2410)	+= i2c-s3c2410.o
+diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+--- a/drivers/spi/Kconfig
++++ b/drivers/spi/Kconfig
+@@ -25,6 +25,13 @@
+ 
+ if SPI
+ 
++config SPI_REALTEK_TAURUS_QSPI
++	tristate "Realtek Taurus QSPI controller"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select SPI_MEM
++	help
++	  QSPI flash controller of the Realtek Taurus SoCs.
++
+ config SPI_DEBUG
+ 	bool "Debug support for SPI drivers"
+ 	depends on DEBUG_KERNEL
+diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
+--- a/drivers/spi/Makefile
++++ b/drivers/spi/Makefile
+@@ -7,6 +7,7 @@
+ 
+ # small core, mostly translating board-specific
+ # config declarations into driver model code
++obj-$(CONFIG_SPI_REALTEK_TAURUS_QSPI)	+= spi-taurus-qspi.o
+ obj-$(CONFIG_SPI_MASTER)		+= spi.o
+ obj-$(CONFIG_SPI_MEM)			+= spi-mem.o
+ obj-$(CONFIG_SPI_MUX)			+= spi-mux.o
+diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
+--- a/drivers/reset/Kconfig
++++ b/drivers/reset/Kconfig
+@@ -259,6 +259,12 @@
+ 	  This driver uses SCMI Message Protocol to interact with the
+ 	  firmware controlling all the reset signals.
+ 
++config RESET_REALTEK_TAURUS
++	bool "Realtek Taurus reset controller"
++	depends on ARCH_REALTEK_TAURUS && OF
++	help
++	  Block reset lines of the Realtek Taurus SoCs.
++
+ config RESET_SIMPLE
+ 	bool "Simple Reset Controller Driver" if COMPILE_TEST || EXPERT
+ 	default ARCH_ASPEED || ARCH_BCMBCA || ARCH_BITMAIN || ARCH_REALTEK || ARCH_SOPHGO || ARCH_STM32 || (ARCH_INTEL_SOCFPGA && ARM64) || ARCH_SUNXI || ARC
+diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
+--- a/drivers/reset/Makefile
++++ b/drivers/reset/Makefile
+@@ -5,6 +5,7 @@
+ obj-y += starfive/
+ obj-y += sti/
+ obj-y += tegra/
++obj-$(CONFIG_RESET_REALTEK_TAURUS)	+= reset-taurus.o
+ obj-$(CONFIG_RESET_A10SR) += reset-a10sr.o
+ obj-$(CONFIG_RESET_ASPEED) += reset-aspeed.o
+ obj-$(CONFIG_RESET_ATH79) += reset-ath79.o
+diff --git a/drivers/soc/Kconfig b/drivers/soc/Kconfig
+--- a/drivers/soc/Kconfig
++++ b/drivers/soc/Kconfig
+@@ -21,6 +21,7 @@
+ source "drivers/soc/pxa/Kconfig"
+ source "drivers/soc/qcom/Kconfig"
+ source "drivers/soc/renesas/Kconfig"
++source "drivers/soc/realtek/Kconfig"
+ source "drivers/soc/rockchip/Kconfig"
+ source "drivers/soc/samsung/Kconfig"
+ source "drivers/soc/sophgo/Kconfig"
+diff --git a/drivers/soc/Makefile b/drivers/soc/Makefile
+--- a/drivers/soc/Makefile
++++ b/drivers/soc/Makefile
+@@ -27,6 +27,7 @@
+ obj-y				+= amlogic/
+ obj-y				+= qcom/
+ obj-y				+= renesas/
++obj-y				+= realtek/
+ obj-y				+= rockchip/
+ obj-$(CONFIG_SOC_SAMSUNG)	+= samsung/
+ obj-y				+= sophgo/
+diff --git a/drivers/soc/realtek/Kconfig b/drivers/soc/realtek/Kconfig
+new file mode 100644
+--- /dev/null
++++ b/drivers/soc/realtek/Kconfig
+@@ -0,0 +1,11 @@
++config SOC_REALTEK_TAURUS
++	bool
++	select SOC_BUS
++	help
++	  SoC identification support for the Realtek Taurus SoCs.
++
++config REALTEK_TAURUS_SPARE_REG
++	bool "Realtek Taurus spare register driver"
++	depends on SOC_REALTEK_TAURUS
++	help
++	  PER_SPARE register helper of the Realtek Taurus SoCs.
+diff --git a/drivers/soc/realtek/Makefile b/drivers/soc/realtek/Makefile
+new file mode 100644
+--- /dev/null
++++ b/drivers/soc/realtek/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0
++obj-$(CONFIG_SOC_REALTEK_TAURUS)	+= soc-taurus.o
++obj-$(CONFIG_REALTEK_TAURUS_SPARE_REG)	+= taurus-spare-reg.o
+diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
+--- a/drivers/nvmem/Kconfig
++++ b/drivers/nvmem/Kconfig
+@@ -474,4 +474,11 @@
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called nvmem_qoriq_efuse.
+ 
++config NVMEM_REALTEK_TAURUS_OTP
++	tristate "Realtek Taurus OTP nvmem"
++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
++	help
++	  One-time programmable memory of the Realtek Taurus SoCs, exposed
++	  through the SMC OTP service of the secure monitor.
++
+ endif
+diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
+--- a/drivers/nvmem/Makefile
++++ b/drivers/nvmem/Makefile
+@@ -93,3 +93,4 @@
+ nvmem_zynqmp_nvmem-y			:= zynqmp_nvmem.o
+ obj-$(CONFIG_NVMEM_QORIQ_EFUSE)		+= nvmem-qoriq-efuse.o
+ nvmem-qoriq-efuse-y			:= qoriq-efuse.o
++obj-$(CONFIG_NVMEM_REALTEK_TAURUS_OTP)	+= taurus-otp.o
