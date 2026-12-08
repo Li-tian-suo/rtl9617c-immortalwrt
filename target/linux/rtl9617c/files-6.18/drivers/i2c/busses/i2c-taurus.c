@@ -561,6 +561,12 @@ static int taurus_i2c_recover_bus(struct i2c_adapter *adap)
 		if (ret)
 			goto put_sda;
 		udelay(TAURUS_I2C_RECOVERY_US);
+		/* A released SCL must actually be high before generating STOP. */
+		ret = gpiod_get_value_cansleep(scl);
+		if (ret <= 0) {
+			ret = ret ?: -EBUSY;
+			goto put_sda;
+		}
 		ret = gpiod_direction_input(sda);
 		if (ret)
 			goto put_sda;
