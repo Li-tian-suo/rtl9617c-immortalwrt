@@ -439,7 +439,7 @@ static int taurus_lane_probe(struct platform_device *pdev)
 	struct device_node *node = dev->of_node;
 	struct taurus_lane_core *core;
 	struct phy_provider *provider;
-	struct resource *res;
+	struct resource *res, *pwr_res;
 
 	if (of_get_child_count(node) == 0) {
 		dev_err(dev, "PHY no child node\n");
@@ -453,15 +453,14 @@ static int taurus_lane_probe(struct platform_device *pdev)
 	core->dev = dev;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "control");
-	if (!res)
+	pwr_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
+	if (!res || !pwr_res || resource_size(res) < sizeof(u32) ||
+	    resource_size(pwr_res) < sizeof(u32) ||
+	    !IS_ALIGNED(res->start, sizeof(u32)) ||
+	    !IS_ALIGNED(pwr_res->start, sizeof(u32)))
 		return -EINVAL;
 	if (res->start >= TAURUS_GLOBAL_BASE &&
 	    res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
-		struct resource *pwr_res;
-
-		pwr_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
-		if (!pwr_res)
-			return -EINVAL;
 		if (pwr_res->start >= TAURUS_GLOBAL_BASE &&
 		    pwr_res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
 			struct regmap *glb;
@@ -480,10 +479,7 @@ static int taurus_lane_probe(struct platform_device *pdev)
 		if (!core->reg_ctrl)
 			return -ENOMEM;
 
-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
-		if (!res)
-			return -EINVAL;
-		core->reg_pwr = devm_ioremap(dev, res->start, resource_size(res));
+		core->reg_pwr = devm_ioremap(dev, pwr_res->start, resource_size(pwr_res));
 		if (!core->reg_pwr)
 			return -ENOMEM;
 	}
@@ -499,6 +495,10 @@ static int taurus_lane_probe(struct platform_device *pdev)
 			dev_err(dev, "missing reg property\n");
 			return -EINVAL;
 		}
+
+		if (id == TAURUS_PHY_S3_SGMII &&
+		    resource_size(res) < TAURUS_PHY_SGMII_PCS_CONTROL + sizeof(u32))
+			return dev_err_probe(dev, -EINVAL, "SGMII control resource too small\n");
 
 		if (id >= TAURUS_PHY_NUMS) {
 			dev_err(dev, "invalid PHY id: %u\n", id);
