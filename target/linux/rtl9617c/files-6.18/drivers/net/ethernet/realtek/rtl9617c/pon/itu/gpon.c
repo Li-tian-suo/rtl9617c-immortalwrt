@@ -273,7 +273,10 @@ static int rtl_gpon_omcc_assign(struct rtl9617c_pon *pon, unsigned int id)
 		}
 	}
 	ret = rtl_gpon_tcont_set(&io, id, 0, true, true, false);
-	if (!ret) pon->gpon_omcc_onu_id = id;
+	if (ret)
+		pon->gpon_omcc_ready = false;
+	else
+		pon->gpon_omcc_onu_id = id;
 	return ret;
 }
 
@@ -450,7 +453,7 @@ int rtl_pon_gpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
 		goto unlock;
 	}
 	if (!pon->mac_prepared || !pon->puc_configured || !pon->pdc_configured ||
-	    !netif_running(pon->omci_device)) {
+	    !pon->omci_device || !netif_running(pon->omci_device)) {
 		ret = -EAGAIN;
 		goto unlock;
 	}

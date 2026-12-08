@@ -119,6 +119,8 @@ int rtl_pon_xgpon_omci_key(struct rtl9617c_pon *pon, const u8 tag[8])
 	spin_lock_bh(&pon->omci_key_lock);
 	pon->xgpon_key_ready = false;
 	spin_unlock_bh(&pon->omci_key_lock);
+	/* A failed rekey must not advertise slots from the previous session. */
+	pon->xgpon_key_valid = 0;
 	ret = rtl_omci_session_key(pon->omci_kdf, rtl_omci_cmac, pon->xgpon_serial,
 		pon->xgpon_registration, tag, pon->omci_master_key_valid ? pon->omci_master_key : NULL, session);
 	if (!ret) ret = rtl_omci_cmac(pon->omci_kdf, session, omci_label, 16, key);
@@ -139,7 +141,6 @@ int rtl_pon_xgpon_omci_key(struct rtl9617c_pon *pon, const u8 tag[8])
 	}
 	if (!ret) {
 		/* Stock session derivation installs both slots under the new KEK. */
-		pon->xgpon_key_valid = 0;
 		ret = rtl_xgpon_generate_data_key(pon, 0);
 		if (!ret) ret = rtl_xgpon_generate_data_key(pon, 1);
 	}
@@ -150,6 +151,8 @@ int rtl_pon_xgpon_omci_key(struct rtl9617c_pon *pon, const u8 tag[8])
 		if (!ret) memcpy(pon->xgpon_tag, tag, 8);
 		spin_unlock_bh(&pon->omci_key_lock);
 	}
+	if (ret)
+		pon->xgpon_key_valid = 0;
 	memzero_explicit(key, sizeof(key));
 	memzero_explicit(session, sizeof(session));
 	memzero_explicit(integrity, sizeof(integrity));
@@ -165,7 +168,10 @@ ssize_t rtl_pon_omci_master_key(struct rtl9617c_pon *pon, const char *buf, size_
 
 	if (count != 32) return -EMSGSIZE;
 	ret = hex2bin(master, buf, 16);
-	if (ret) return ret;
+	if (ret) {
+		memzero_explicit(master, sizeof(master));
+		return ret;
+	}
 	mutex_lock(&pon->control_lock);
 	mutex_lock(&pon->lock);
 	memcpy(pon->omci_master_key, master, 16);
@@ -276,6 +282,7 @@ int rtl_omci_mic(struct rtl9617c_pon *pon, u8 direction, const u8 *data, unsigne
 	}
 	spin_unlock_bh(&pon->omci_key_lock);
 	shash_desc_zero(desc);
+	memzero_explicit(result, sizeof(result));
 	return ret;
 }
 

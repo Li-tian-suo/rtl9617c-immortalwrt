@@ -261,15 +261,15 @@ static irqreturn_t rtl_mpcp_irq_thread(int irq, void *data)
 		pon->last_optical_irq = optical;
 		pon->optical_irq_count++;
 		writel(optical, pon->optical_irq);
-		if (rtl_pon_mode_is_epon(pon->mode) && pon->mac_prepared &&
-		    rtl_pon_epon_mac_ready(pon))
+		if (rtl_pon_mode_is_epon(pon->mode) && pon->mpcp_enabled &&
+		    pon->mac_prepared && rtl_pon_epon_mac_ready(pon))
 			rtl_mpcp_refresh(pon);
 		else if (pon->mode == RTL_PON_XGPON || pon->mode == RTL_PON_XGSPON)
 			rtl_pon_xgpon_optical_irq(pon, optical);
 	}
 	if (pending & BIT(0)) {
 		if (rtl_pon_mode_is_epon(pon->mode)) {
-			if (rtl_pon_epon_mac_ready(pon)) {
+			if (pon->mpcp_enabled && rtl_pon_epon_mac_ready(pon)) {
 				pon->mpcp_irq_count++;
 				rtl_epon_link_events(pon);
 				rtl_mpcp_refresh(pon);
@@ -323,8 +323,6 @@ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
 	int ret;
 
 	lockdep_assert_held(&pon->control_lock);
-	cancel_delayed_work_sync(&pon->mpcp_work);
-	cancel_delayed_work_sync(&pon->epon_tx_work);
 	mutex_lock(&pon->lock);
 	pon->epon_tx_action = 0;
 	if (pon->mpcp_enabled) {
@@ -338,6 +336,8 @@ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
 	pon->backoff.active = 0;
 	if (!rtl_pon_mode_is_epon(pon->mode)) {
 		mutex_unlock(&pon->lock);
+		cancel_delayed_work_sync(&pon->mpcp_work);
+		cancel_delayed_work_sync(&pon->epon_tx_work);
 		cancel_delayed_work_sync(&pon->epon_holdover_work);
 		return 0;
 	}
@@ -362,9 +362,11 @@ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
 	}
 	rtl_pon_oam_carrier(pon);
 	mutex_unlock(&pon->lock);
-	cancel_delayed_work_sync(&pon->epon_holdover_work);
-	/* Finish queued IRQ threads before changing modes or freeing the OAM netdev. */
+	/* Stop producers before draining work that they may have queued. */
 	synchronize_irq(pon->mpcp_irq);
+	cancel_delayed_work_sync(&pon->mpcp_work);
+	cancel_delayed_work_sync(&pon->epon_tx_work);
+	cancel_delayed_work_sync(&pon->epon_holdover_work);
 	return ret;
 }
 
