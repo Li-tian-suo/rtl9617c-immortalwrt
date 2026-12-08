@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-134；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-135；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -255,3 +255,12 @@ R08 已完成本阶段静态处理。对照现有 DTS：watchdog MMIO 0x34，S3 
 R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源码或仓库 clone，github.com / cdn.kernel.org 无 DNS 解析，无法下载源码及执行完整补丁应用。GitHub 文件读取不等于完整构建环境。已准备好配置、源码缓存及必要 host tools 的本地环境，可在候选分支、干净 kernel build tree 上执行 `make -j1 target/linux/prepare V=s`，先确认该目标依赖不启动额外编译，再保存准备阶段日志；核对 6.18.64 tarball hash、完整应用顺序、无 rejects、无 failed/malformed hunks，检查是否出现 fuzz/offset 并逐项审查。若需要准备 host tools，另行征得用户同意；本次未执行此命令，也没有触发 CI。不要将部分上下文检查标成全量 PATCH_APPLY_PASS。当前不为减少数量继续合并补丁。
 
 下一步 R09 MIB/NPTv6/Bridge，再 R10 全历史回归、R11 机型配置，最后汇总冻结门槛。无新 Bug 编号，不修改驱动，不编译、不刷机、不合并 master。
+
+### 2026-12-08 R09：NPTv6 引用复用检查
+
+代码提交 [`317e317`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/317e31756d4c1487d41da0a612dc274837d5513c)。
+
+- DRV-134（P1，CODE_CHANGED）：fe/fe_napt6.c 的 prefix_del 最后一个引用清零失败会保留软件 refs/prefix，但硬件两个字可能已部分清零；prefix_add 原先仅按软件值增加引用。现在在 n->lock 下复用前读取硬件前缀，不匹配返回 -EIO，不增加引用，不尝试猜测性重写寄存器。影响使用 NPTv6 的 profile；尚未编译/实测，可 revert 317e317，先核对后续依赖。
+- MIB：rtl_ni_mib_update 在已知 clear-on-read 模式仍进行 pre/raw/post 多次读取，失败时可能丢失已消费计数；需统一采样及累计策略，并确认实际硬件清零语义，暂不改计数映射。
+- Bridge：660 补丁的 FDB refresh 有 RTNL assertion、RCU 保护及 dst 校验；尚未验证全部调用点和 FDB 老化竞争，不能标记完成。
+- NPTv6 reload 失败后的硬件状态、debugfs 与 teardown 生命周期仍待复查。R09 部分完成，下一编号 DRV-135；继续 R09 后再 R10/R11。未编译、不刷机、不合并 master。
