@@ -314,3 +314,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-144（P1 诊断，CODE_CHANGED）：OAM remove 检查并记录 FE detach 失败，仍执行后续 NI detach。提交 f90b02c，parent 5afc5dd。PON QM 接收在 RCU read lock 下执行，NI detach 清除 endpoint 后 synchronize_net，OAM remove 先 detach 再释放 OAM/OMCI；正常 RX 卸载同步已核对，不代表所有 TX/IRQ 或 FE 硬件清理均安全。
 - DRV-145（P1，CODE_CHANGED）：QoS 全局静态 qos_st 跨 NI probe/remove 残留 TBF rollback、handle、policer、EEE、FC 初始化标志。状态结构迁入 ni.h 并嵌入 struct rtl9617c_ni，ni_qos.c 全部访问改为对应 NI 实例；沿用 devm_kzalloc 与现有 qos_lock，不改变硬件编程逻辑或端口 bounce 行为。提交 4b802e9、eee6ea6，必须一起保留/逆序回退，后续可合并。静态核对旧 qos_st 访问消失、实例字段存在；未编译。待验证重绑、TBF/ETS/EEE 及硬件残留配置（软件状态隔离不等于硬件复位）。
 - 下一编号 DRV-146；继续 Crypto/TRNG、WDT/USB/SerDes 与补丁回归。FE/WFO DMA、I2C 硬件语义等 blocker 保留。未编译、未刷机、不合并 master。
+
+### 2026-12-09 R10 第七批：Crypto/TRNG 回归
+
+- DRV-146（P2，CODE_CHANGED）：TRNG probe error/remove 原先忽略 power-down 返回值并可能错误输出成功日志；补充失败告警，保留原始错误返回及 IRQ/hwrng/sysfs 注销顺序。提交 6c583c9，parent b41cf85。仅诊断修复，待编译/实测，可 revert。
+- Crypto 已核对 probe 注册失败、stop_queue、worker、remove、IRQ 与 transform 生命周期保护；现有 suppress_bind_attrs、队列停止与 flush 保留。硬件 SRST 后 DMA 静止及 PE 所有权最终释放契约仍未验证。时钟 KAT 回滚返回值未完整处理，后续需确认恢复策略；未调整硬件时钟或寄存器。
+- TRNG 已核对读锁、reset、IRQ 注销、hwrng_unregister 与 sysfs_remove_group；自检失败后的随机数质量仍需硬件依据，不宣称通过。下一编号 DRV-147；转入 WDT/USB/SerDes 及补丁回归。未编译、未刷机、不合并 master。
