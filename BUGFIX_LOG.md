@@ -320,3 +320,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-146（P2，CODE_CHANGED）：TRNG probe error/remove 原先忽略 power-down 返回值并可能错误输出成功日志；补充失败告警，保留原始错误返回及 IRQ/hwrng/sysfs 注销顺序。提交 6c583c9，parent b41cf85。仅诊断修复，待编译/实测，可 revert。
 - Crypto 已核对 probe 注册失败、stop_queue、worker、remove、IRQ 与 transform 生命周期保护；现有 suppress_bind_attrs、队列停止与 flush 保留。硬件 SRST 后 DMA 静止及 PE 所有权最终释放契约仍未验证。时钟 KAT 回滚返回值未完整处理，后续需确认恢复策略；未调整硬件时钟或寄存器。
 - TRNG 已核对读锁、reset、IRQ 注销、hwrng_unregister 与 sysfs_remove_group；自检失败后的随机数质量仍需硬件依据，不宣称通过。下一编号 DRV-147；转入 WDT/USB/SerDes 及补丁回归。未编译、未刷机、不合并 master。
+
+### 2026-12-09 R10 第八批：USB2 边界与 WDT/USB3 回归
+
+- DRV-147（P1，CODE_CHANGED）：USB2 probe 校验 portmask 非零且仅含两个有效端口，并按最高使用的 FORCE_MODE 寄存器检查 u2host_reg resource_size；不改变现有寄存器值和复位顺序。提交 ccbebd9，待编译及八板 DTS 配置核对，可 revert。
+- WDT：核对 IRQ 注销、PM clock 与 watchdog core 顺序；probe 中 reset routing 错误传播及 delay arithmetic 仍需确认，未更改复位策略。USB3：既有 PHY mask、寄存器范围、power_lock 与 power-off 保护保留。SerDes 独立驱动尚未完整复核，不标记通过。
+- 下一编号 DRV-148；完成 SerDes 与补丁依赖、最终差异检查。此前 P0 硬件所有权阻塞保留。未编译、未刷机、不合并 master。
