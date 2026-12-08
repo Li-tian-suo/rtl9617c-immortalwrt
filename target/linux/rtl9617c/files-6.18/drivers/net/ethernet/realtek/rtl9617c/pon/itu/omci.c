@@ -76,6 +76,8 @@ static int rtl_xgpon_generate_data_key(struct rtl9617c_pon *pon, unsigned int in
 	u8 key[16], name[32];
 	int ret;
 
+	/* A failed replacement must not confirm the previous slot contents. */
+	pon->xgpon_key_valid &= ~BIT(index);
 	get_random_bytes(key, 16);
 	ret = aes_expandkey(&aes, pon->xgpon_kek, 16);
 	if (ret) goto out;

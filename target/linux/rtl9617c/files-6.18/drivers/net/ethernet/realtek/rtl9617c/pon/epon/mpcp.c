@@ -249,12 +249,16 @@ unlock:
 static irqreturn_t rtl_mpcp_irq_thread(int irq, void *data)
 {
 	struct rtl9617c_pon *pon = data;
-	u32 pending = readl(pon->top_irq) & readl(pon->top_irq + 4);
+	u32 pending;
 
-	if (!(pending & PON_TOP_EVENTS))
-		return IRQ_NONE;
-	pon_event(pon, PON_EV_IRQ, 5, pending, pon->mpcp_irq_count);
+	/* Snapshot the interrupt bank under the same lock as mode changes. */
 	mutex_lock(&pon->lock);
+	pending = readl(pon->top_irq) & readl(pon->top_irq + 4);
+	if (!(pending & PON_TOP_EVENTS)) {
+		mutex_unlock(&pon->lock);
+		return IRQ_NONE;
+	}
+	pon_event(pon, PON_EV_IRQ, 5, pending, pon->mpcp_irq_count);
 	if (pending & BIT(3)) {
 		u32 optical = readl(pon->optical_irq) & readl(pon->optical_irq + 4);
 

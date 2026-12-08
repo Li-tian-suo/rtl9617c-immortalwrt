@@ -329,6 +329,15 @@ void rtl_xgpon_halt_locked(struct rtl9617c_pon *pon, int error)
 	pon->xgpon_watchdog_armed = false;
 	cancel_delayed_work(&pon->xgpon_recovery_work);
 	rtl_pon_dying_gasp_stop(pon);
+	/* Restart may fail before invalidating the previous OMCI session. */
+	pon->itu_line_epoch++;
+	pon->xgpon_omcc_ready = false;
+	pon->xgpon_key_valid = 0;
+	pon->xgpon_key_state = 0;
+	pon->xgpon_pending_valid = false;
+	spin_lock_bh(&pon->omci_key_lock);
+	pon->xgpon_key_ready = false;
+	spin_unlock_bh(&pon->omci_key_lock);
 	pon->mac_prepared = false;
 	if (rtl_pon_xgtc_mac_ready(pon))
 		rtl_xgpon_active(&io, false, pon->mode == RTL_PON_XGSPON);
