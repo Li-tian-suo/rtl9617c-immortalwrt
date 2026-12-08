@@ -1,0 +1,112 @@
+Subject: [PATCH] rtl9617c system drivers
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+305-serial.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] serial: add Realtek Taurus UART controller driver
+
+Hook the Taurus UART controller driver, provided via files-6.18,
+into the serial subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+306-watchdog.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] watchdog: add Realtek Taurus watchdog driver
+
+Hook the Taurus watchdog driver, provided via files-6.18, into the
+watchdog subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+307-thermal.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] thermal: add Realtek Taurus thermal sensor driver
+
+Hook the Taurus thermal sensor driver, provided via files-6.18,
+into the thermal subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+@@ -1486,6 +1486,21 @@
+ 	  Say 'Y' here if you wish to use the RDA8810PL UART as the system
+ 	  console. Only earlycon is implemented currently.
+ 
++config SERIAL_REALTEK_TAURUS
++	tristate "Realtek Taurus UART"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select SERIAL_CORE
++	help
++	  Driver for the UARTs of Realtek Taurus SoCs.
++
++config SERIAL_REALTEK_TAURUS_CONSOLE
++	bool "Console on Realtek Taurus UART"
++	depends on SERIAL_REALTEK_TAURUS=y
++	select SERIAL_CORE_CONSOLE
++	select SERIAL_EARLYCON
++	help
++	  Serial console and earlycon on the Taurus UART.
++
+ config SERIAL_MILBEAUT_USIO
+ 	tristate "Milbeaut USIO/UART serial port support"
+ 	depends on ARCH_MILBEAUT || (COMPILE_TEST && OF)
+diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
+@@ -70,6 +70,7 @@
+ obj-$(CONFIG_SERIAL_QCOM_GENI)		+= qcom_geni_serial.o
+ obj-$(CONFIG_SERIAL_QE)			+= ucc_uart.o
+ obj-$(CONFIG_SERIAL_RDA)		+= rda-uart.o
++obj-$(CONFIG_SERIAL_REALTEK_TAURUS)	+= serial-taurus.o
+ obj-$(CONFIG_SERIAL_RP2)		+= rp2.o
+ obj-$(CONFIG_SERIAL_RSCI)		+= rsci.o
+ obj-$(CONFIG_SERIAL_SA1100)		+= sa1100.o
+diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
+@@ -1076,6 +1076,13 @@
+ 
+ 	  When built as a module this will be called realtek_otto_wdt.
+ 
++config REALTEK_TAURUS_WATCHDOG
++	tristate "Realtek Taurus watchdog"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select WATCHDOG_CORE
++	help
++	  Peripheral watchdog driver for Realtek Taurus SoCs.
++
+ config SPRD_WATCHDOG
+ 	tristate "Spreadtrum watchdog support"
+ 	depends on ARCH_SPRD || COMPILE_TEST
+diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+@@ -185,6 +185,7 @@
+ obj-$(CONFIG_PIC32_WDT) += pic32-wdt.o
+ obj-$(CONFIG_PIC32_DMT) += pic32-dmt.o
+ obj-$(CONFIG_REALTEK_OTTO_WDT) += realtek_otto_wdt.o
++obj-$(CONFIG_REALTEK_TAURUS_WATCHDOG) += taurus-wdt.o
+ 
+ # PARISC Architecture
+ 
+diff --git a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
+@@ -495,6 +495,13 @@
+ 	  Support for the Spreadtrum thermal sensor driver in the Linux thermal
+ 	  framework.
+ 
++config REALTEK_TAURUS_THERMAL
++	bool "Realtek Taurus SoC temperature sensor"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select THERMAL_OF
++	help
++	  Temperature sensor of the Realtek Taurus SoCs.
++
+ config KHADAS_MCU_FAN_THERMAL
+ 	tristate "Khadas MCU controller FAN cooling support"
+ 	depends on OF
+diff --git a/drivers/thermal/Makefile b/drivers/thermal/Makefile
+@@ -65,6 +65,7 @@
+ obj-$(CONFIG_UNIPHIER_THERMAL)	+= uniphier_thermal.o
+ obj-$(CONFIG_AMLOGIC_THERMAL)     += amlogic_thermal.o
+ obj-$(CONFIG_SPRD_THERMAL)	+= sprd_thermal.o
++obj-$(CONFIG_REALTEK_TAURUS_THERMAL)	+= taurus-thermal.o
+ obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
+ obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
+ obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/

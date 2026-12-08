@@ -1,0 +1,119 @@
+Subject: [PATCH] rtl9617c platform
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+300-platform.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] arm64: add Realtek Taurus SoC platform
+
+Add the ARCH_REALTEK_TAURUS platform option for the Realtek Taurus
+family of Cortex-A55 PON gateway SoCs such as the RTL9617C.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+301-irqchip.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] irqchip: add Realtek Taurus peripheral interrupt controller
+
+Hook the Taurus peripheral interrupt controller driver, provided via
+files-6.18, into the irqchip subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+302-clk.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] clk: add Realtek Taurus clock controller driver
+
+Add the Kconfig and Makefile glue for the Taurus clock controller
+driver provided via files-6.18.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+diff --git a/arch/arm64/Kconfig.platforms b/arch/arm64/Kconfig.platforms
+@@ -326,6 +326,19 @@
+ 	  This enables support for the ARMv8 based Realtek chipsets,
+ 	  like the RTD1295.
+ 
++config ARCH_REALTEK_TAURUS
++	bool "Realtek Taurus family SoCs"
++	depends on ARCH_REALTEK
++	select ARM_GIC_V3
++	select COMMON_CLK
++	select PINCTRL
++	select REALTEK_TAURUS_PERI_IRQ
++	select RESET_REALTEK_TAURUS
++	select SOC_REALTEK_TAURUS
++	help
++	  Support for the Realtek Taurus family Cortex-A55 PON gateway SoCs,
++	  such as RTL8277C, RTL9617C and RTL9617CM.
++
+ config ARCH_RENESAS
+ 	bool "Renesas SoC Platforms"
+ 	help
+diff --git a/drivers/irqchip/Kconfig b/drivers/irqchip/Kconfig
+@@ -823,4 +823,11 @@
+ 	  chained controller, routing all interrupt source in P-Chip to
+ 	  the primary controller on C-Chip.
+ 
++config REALTEK_TAURUS_PERI_IRQ
++	bool
++	select GENERIC_IRQ_CHIP
++	select IRQ_DOMAIN
++	help
++	  Peripheral interrupt controller of the Realtek Taurus SoCs.
++
+ endmenu
+diff --git a/drivers/irqchip/Makefile b/drivers/irqchip/Makefile
+@@ -136,3 +136,4 @@
+ obj-$(CONFIG_MCHP_EIC)			+= irq-mchp-eic.o
+ obj-$(CONFIG_SOPHGO_SG2042_MSI)		+= irq-sg2042-msi.o
+ obj-$(CONFIG_SUNPLUS_SP7021_INTC)	+= irq-sp7021-intc.o
++obj-$(CONFIG_REALTEK_TAURUS_PERI_IRQ)	+= irq-taurus-peri.o
+diff --git a/drivers/clk/Kconfig b/drivers/clk/Kconfig
+index 3a1611008..2f2cacf87 100644
+--- a/drivers/clk/Kconfig
++++ b/drivers/clk/Kconfig
+@@ -530,6 +530,7 @@ source "drivers/clk/nuvoton/Kconfig"
+ source "drivers/clk/pistachio/Kconfig"
+ source "drivers/clk/qcom/Kconfig"
+ source "drivers/clk/ralink/Kconfig"
++source "drivers/clk/realtek/Kconfig"
+ source "drivers/clk/renesas/Kconfig"
+ source "drivers/clk/rockchip/Kconfig"
+ source "drivers/clk/samsung/Kconfig"
+diff --git a/drivers/clk/Makefile b/drivers/clk/Makefile
+index 61ec08404..a4ea8174a 100644
+--- a/drivers/clk/Makefile
++++ b/drivers/clk/Makefile
+@@ -141,6 +141,7 @@ obj-$(CONFIG_COMMON_CLK_PISTACHIO)	+= pistachio/
+ obj-$(CONFIG_COMMON_CLK_PXA)		+= pxa/
+ obj-$(CONFIG_COMMON_CLK_QCOM)		+= qcom/
+ obj-y					+= ralink/
++obj-y					+= realtek/
+ obj-y					+= renesas/
+ obj-$(CONFIG_ARCH_ROCKCHIP)		+= rockchip/
+ obj-$(CONFIG_COMMON_CLK_SAMSUNG)	+= samsung/
+
+diff --git a/drivers/clk/realtek/Kconfig b/drivers/clk/realtek/Kconfig
+new file mode 100644
+index 0000000..5639465
+--- /dev/null
++++ b/drivers/clk/realtek/Kconfig
+@@ -0,0 +1,8 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config CLK_REALTEK_TAURUS
++	bool "Realtek Taurus SoC clock controller"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select PM_OPP
++	help
++	  Clock tree of the Realtek Taurus SoCs: PLLs, muxes, dividers,
++	  gates and the CPU frequency daemon.
+diff --git a/drivers/clk/realtek/Makefile b/drivers/clk/realtek/Makefile
+new file mode 100644
+index 0000000..b6636ce
+--- /dev/null
++++ b/drivers/clk/realtek/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_CLK_REALTEK_TAURUS) += clk-taurus.o

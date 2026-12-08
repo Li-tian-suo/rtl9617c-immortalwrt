@@ -1,0 +1,71 @@
+Subject: [PATCH] rtl9617c pinctrl gpio
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+303-pinctrl.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] pinctrl: add Realtek Taurus pin controller driver
+
+Hook the Taurus pin controller driver, provided via files-6.18,
+into the pinctrl subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+304-gpio.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] gpio: add Realtek Taurus GPIO controller driver
+
+Hook the Taurus GPIO controller driver, provided via files-6.18,
+into the gpio subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+diff --git a/drivers/pinctrl/realtek/Kconfig b/drivers/pinctrl/realtek/Kconfig
+@@ -4,6 +4,13 @@
+ 	tristate "Realtek DHC core pin controller driver"
+ 	depends on ARCH_REALTEK
+ 	default y
++
++config PINCTRL_REALTEK_TAURUS
++	bool "Realtek Taurus pin controller driver"
++	depends on ARCH_REALTEK_TAURUS && OF
++	select PINMUX
++	select PINCONF
++	select GENERIC_PINCONF
+ 	select PINMUX
+ 	select GENERIC_PINCONF
+ 	select REGMAP_MMIO
+diff --git a/drivers/pinctrl/realtek/Makefile b/drivers/pinctrl/realtek/Makefile
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0-or-later
+ # Realtek DHC pin control drivers
+ obj-$(CONFIG_PINCTRL_RTD)		+= pinctrl-rtd.o
++obj-$(CONFIG_PINCTRL_REALTEK_TAURUS)	+= pinctrl-taurus.o
+ obj-$(CONFIG_PINCTRL_RTD1619B)		+= pinctrl-rtd1619b.o
+ obj-$(CONFIG_PINCTRL_RTD1319D)		+= pinctrl-rtd1319d.o
+ obj-$(CONFIG_PINCTRL_RTD1315E)		+= pinctrl-rtd1315e.o
+diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+@@ -640,6 +640,13 @@
+ 	  Say yes here to support GPIO functionality and GPIO interrupt on
+ 	  Realtek DHC SoCs.
+ 
++config GPIO_REALTEK_TAURUS
++	tristate "Realtek Taurus GPIO controller"
++	depends on ARCH_REALTEK_TAURUS && OF_GPIO && PINCTRL_REALTEK_TAURUS
++	help
++	  GPIO data and direction control for the five GPIO banks of the
++	  Realtek Taurus SoCs.
++
+ config GPIO_SAMA5D2_PIOBU
+ 	tristate "SAMA5D2 PIOBU GPIO support"
+ 	depends on MFD_SYSCON
+diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+@@ -155,6 +155,7 @@
+ obj-$(CONFIG_GPIO_REG)			+= gpio-reg.o
+ obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
+ obj-$(CONFIG_GPIO_RTD)			+= gpio-rtd.o
++obj-$(CONFIG_GPIO_REALTEK_TAURUS)	+= gpio-taurus.o
+ obj-$(CONFIG_ARCH_SA1100)		+= gpio-sa1100.o
+ obj-$(CONFIG_GPIO_SAMA5D2_PIOBU)	+= gpio-sama5d2-piobu.o
+ obj-$(CONFIG_GPIO_SCH311X)		+= gpio-sch311x.o
