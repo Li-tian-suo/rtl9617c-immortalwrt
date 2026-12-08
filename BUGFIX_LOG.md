@@ -89,8 +89,8 @@
 | R04 | P0（已修改，待验证） | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
 | R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
 | R06 | P1（已修改，待验证） | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
-| R07 | P1 | crypto/realtek/rtk-taurus-crypto.c | DMA 超时清理、workqueue 与 remove、key wipe、PE 共享资源所有权；确定性缺陷才修复。 |
-| R08 | P1 | TRNG / watchdog / USB3 / SerDes | TRNG 多实例与 COW/读同步；WDT suspend 与 watchdog core ping/clock 状态、nowayout；USB3 power 引用及 reset 状态兼容；设备树解析和边界。 |
+| R07 | P1（部分完成） | crypto/realtek/rtk-taurus-crypto.c | DMA 超时清理、workqueue 与 remove、key wipe、PE 共享资源所有权；确定性缺陷才修复。 |
+| R08 | P1（部分完成） | TRNG / watchdog / USB3 / SerDes | TRNG 多实例与 COW/读同步；WDT suspend 与 watchdog core ping/clock 状态、nowayout；USB3 power 引用及 reset 状态兼容；设备树解析和边界。 |
 | R09 | P1 | MIB / NPTv6 / bridge | clear-on-read 采样错误补偿、prefix refs/重载失败、FDB 老化/锁/设备退出。 |
 | R10 | P0 | 全历史回归审查 | 从 e105723 到冻结 SHA 比较，尤其此前修复引入的新类型/API/锁顺序/错误路径缺陷。用实际源码和补丁应用证据收尾。 |
 | R11 | P1 | 板级支持 | 八个 profile、DTS、NAND 分区、factory 只读、LuCI/feeds/FXS/无线；每机型保留兼容 ID，不将一机型配置覆盖其他设备。 |
@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-119；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-126；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -196,3 +196,21 @@ R04：已对照 Linux v6.18 I2C UAPI 能力位，检查 10-bit 重复 START 和�
 R06：核对 Linux v6.18 的 tc_tbf_qopt_offload_replace_params 及 flow_action_entry.police 字段。TBF max_size 并非独立的 token bucket burst 参数；当前 offload API 没有直接提供原始 burst，暂保留已有 max_size 映射，不宣称精确模拟软件 TBF。Policer MTU/overhead 和 peakrate 的完整硬件语义仍缺资料，保留 R10/实机验证项；未擅自调整硬件固定 IPG 或 policer 类型。全局 qos_st 单实例假设需 R08/R10 结合 probe/remove 生命周期复核。涉及启用 TBF 的各机型，特别 LAN DeepQ 路径。回退可 revert 9562f29，先检查后续依赖。尚未编译、未运行故障注入测试。
 
 下一步 R07 Crypto DMA 超时/队列及 remove 生命周期；再 R08 基础驱动。下一确认编号 DRV-119。不编译、不刷机、不合并 master。
+
+### 2026-12-08 R07 / R08：Crypto 与 TRNG 生命周期
+
+代码提交 [`0a460ab`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/0a460ab336b4e3c1e8bc1e076a23ce7548ab6cc5)；parent `4d29656482e558bf22a50c777dc7642857801a72`。
+
+| ID | 优先级 | 证据与变更 | 验证与风险 |
+|---|---|---|---|
+| DRV-119 | P0 | rtk-taurus-crypto.c: PE acquire 原先先置 pe_owned 再 flush_work，ISR 可能在当前 ARM 操作仍需 IRQ 时屏蔽中断。改为在 hw_lock 内发布所有权、停 IRQ、初始化；排队请求在 hw_lock 下判断并回退。 | CODE_CHANGED；PE 所有权切换及中断完成须实测。 |
+| DRV-120 | P0 | q_lock 下关闭请求准入，并把 queue_work 放在同一锁内，防止 enqueue 与 workqueue 销毁竞争。probe 注册失败及 remove 先 stop_queue。 | CODE_CHANGED；尚未证明所有热拔除及 crypto transform 生命周期安全。 |
+| DRV-121 | P1 | PE acquire/release 日志原来在释放 global_lock 后使用 rdev，移到锁保护范围。 | CODE_CHANGED；rtk_crypto_pe_is_owned 的无锁全局指针访问仍留 R10 审查。 |
+| DRV-122 | P1 | platform driver suppress_bind_attrs=true，防止普通 sysfs 手动解绑与存量 crypto transform 竞争。 | CODE_CHANGED；明确取消手动 bind/unbind 能力，不代表实际 platform device 删除安全。 |
+| DRV-123 | P1 | taurus-trng.c: 全局 hwrng 改为设备内嵌对象，按 dev_name 注册。 | CODE_CHANGED；hwrng 名称改变需检查用户空间依赖；共享 TRNG 电源位仍假设 SoC 单物理实例。 |
+| DRV-124 | P1 | TRNG ready 与 RESULTR 消费在 raw spinlock 下重新检查；hwrng/sysfs 使用统一读字 helper，避免复位或并发读穿过 readiness 检查。 | CODE_CHANGED；随机数据质量及复位时序待验证；不改变 quality、校准、硬件自检配置。 |
+| DRV-125 | P1 | TRNG 去除无界 in_reset 自旋，使用原 1500us 有界轮询和 -EAGAIN，使用 memcpy 避免不对齐写入。 | CODE_CHANGED；验证 hwrng 核心重试、sysfs 短暂失败及熵采集。 |
+
+R07：确认现有 rtk_wait_done 在 IRQ/poll 超时或 ERR 时执行既有 SRST 初始化；没有资料证明 SRST 后 DMA 已完全静止，故不修改硬件复位参数，不宣称 SG unmap 安全。保留 zero_copy 默认 false；实际 DMA 超时静止保证、PE 卸载顺序、全局指针 lifetime 为 BLOCKED/R10。R08：TRNG 软件问题已处理，Watchdog PM、USB3、SerDes 待收尾；本批未改 WDT。涉及所有相应驱动机型，未编译未实测。可 revert 0a460ab，先核对后续依赖。
+
+下一步 R08 剩余 WDT/USB3/SerDes；再进入 R05/R09/R10/R11。下一确认编号 DRV-126。不编译、不刷机、不合并 master。
