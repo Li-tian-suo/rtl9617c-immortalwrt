@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-141；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-142；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -295,3 +295,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 已核对 ni_main.c：engine_put 仅减少 users，正常端口 bounce 不停止共享引擎；最终 shutdown/remove 才调用 engine_stop。remove 先 rtl_wifi_stop，再注销 QM/端口，随后 engine_stop、FE destroy。FE stop 返回 void，因此底层失败不会阻止 NI 后续停机；不能把 engine_put 当成 DMA reset 保障。
 - FE restore/retry P0 仍 OPEN：restore 会恢复原 HASH/ACTION base、控制寄存器、CAM/mask 等；若遗留 flow，cleanup 仍会操作硬件，且最终 remove 可能释放 coherent memory。尚缺可靠停机与所有权交还契约，未修改停机顺序。WFO radio DMA 的 PE 生产者调用链尚未完整追踪，仍 OPEN。不能将 scheduler 修复视为两项 P0 风险关闭。
 - 下一步：继续追踪 PE/WFO 上层 stop，核对 FE restore/retry 与最终回收；之后 PON/I2C/Crypto/QoS 等历史回归。下一确认编号 DRV-141。未编译、未刷机、不合并 master。
+
+### 2026-12-08 R10 第三批：FE 残留 cookie 与 WFO QM 生命周期
+
+- DRV-141（P0，CODE_CHANGED）：fe/fe_main.c rtl_fe_destroy 在异常遗留流表路径直接 kfree(flow)，但 flow->hashed 可能仍在 cookies rhashtable，且 FLOW_CLS_DESTROY/STATS 有 RCU lookup。改为先解除 hash 链接，再沿用正常 rtl_fe_delete 的 kfree_rcu；保留已有 rhashtable_destroy 与 rcu_barrier。提交 02a20e2，parent b49422b。仅修复残留流对象的回收顺序，不代表外部 TC callback 或 DMA 生命周期全部安全；待编译与异常删除/卸载验证，可 revert。
+- WFO：rtl9617c-wifi.c 的 rtl_wifi_stop 只注销 netdevice notifier、拆除逻辑端点，并未调用 radio_detach；不能将其当作 PE 停止确认。ni_qm.c 的 radio_stop_locked 停止 scheduler，未 pool_ready 时关 EQ，然后固定等待；radio_detach 在 pool_ready 为真时保留 QM pool，但 NI radio detach 仍释放 uplink coherent ring。完整 PE 上层调用方未定位（GitHub 默认分支代码搜索无结果），硬件 drain/idle 契约仍 BLOCKED，不更改寄存器或释放接口。
+- FE restore/retry P0 与 WFO DMA 静止 P0 均未关闭。下一步继续按证据核对 PE 调用方或记录阻塞后转入 PON/I2C 历史回归，下一编号 DRV-142。未编译、未刷机、不合并 master。
