@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-126；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-134；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -214,3 +214,19 @@ R06：核对 Linux v6.18 的 tc_tbf_qopt_offload_replace_params 及 flow_action_
 R07：确认现有 rtk_wait_done 在 IRQ/poll 超时或 ERR 时执行既有 SRST 初始化；没有资料证明 SRST 后 DMA 已完全静止，故不修改硬件复位参数，不宣称 SG unmap 安全。保留 zero_copy 默认 false；实际 DMA 超时静止保证、PE 卸载顺序、全局指针 lifetime 为 BLOCKED/R10。R08：TRNG 软件问题已处理，Watchdog PM、USB3、SerDes 待收尾；本批未改 WDT。涉及所有相应驱动机型，未编译未实测。可 revert 0a460ab，先核对后续依赖。
 
 下一步 R08 剩余 WDT/USB3/SerDes；再进入 R05/R09/R10/R11。下一确认编号 DRV-126。不编译、不刷机、不合并 master。
+
+### 2026-12-08 R08：Watchdog / USB3 / SerDes 收尾
+
+代码提交 [`ceec620`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/ceec620c0cc4233b51e5fcfc58129daf3a98f642)；parent `761327794aa6708343a541ff415564eff9056742`。
+
+| ID | 模块 | 证据与修改 | 验证 |
+|---|---|---|---|
+| DRV-126 | WDT | Linux 6.18 watchdog_stop_ping_on_suspend() 使核心 PM notifier 停止 timer/worker，避免驱动关闭时钟后继续喂狗。 | CODE_CHANGED |
+| DRV-127 | WDT | remove 先 watchdog_unregister_device 同步核心工作，再停止硬件、屏蔽并释放 IRQ。 | CODE_CHANGED |
+| DRV-128 | WDT | 检查 MMIO 至 INT_0 寄存器的最小长度。 | CODE_CHANGED |
+| DRV-129/130 | USB3 | devm_gpiod_get_optional / devm_clk_get_optional_enabled 的真实错误不再当作可选资源缺失；NULL 可选资源仍允许。 | CODE_CHANGED |
+| DRV-131 | USB3 | DT PHY 地址索引及自动校准访问范围检查在 host reset 前完成。 | CODE_CHANGED |
+| DRV-132 | Lane | serdes-reg 非零、长度及对齐，serdes-cfg 全部地址预验证；SGMII 默认寄存器范围检查。 | CODE_CHANGED |
+| DRV-133 | Lane | 在共享 power controls 更新前映射可选 SerDes MMIO；配置过程持 core lock 并传播失败。无 serdes-reg 的 PCIe/USB lane 保持可选语义。 | CODE_CHANGED |
+
+R08 已完成本阶段静态处理。对照现有 DTS：watchdog MMIO 0x34，S3 SGMII serdes-reg 长度 0x1000，USB3 两个 PHY MMIO 长度均 0x1000。未进行全 profile DT 编译。仍需验证 watchdog nowayout/PM 策略、reset routing 错误处理、lane shared regmap 写失败回滚及 USB3 电源引用；未声称这些硬件语义已完全解决。R01–R04/R06–R08 均已完成第一轮处理，遗留 BLOCKED 项留 R10/实际硬件验证。回退可 revert ceec620，先核对后续依赖。下一阶段 R05/R09/R10/R11；下一确认编号 DRV-134。暂不编译、不刷机、不合并 master。
