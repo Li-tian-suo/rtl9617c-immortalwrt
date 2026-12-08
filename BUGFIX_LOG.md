@@ -83,8 +83,8 @@
 
 | ID | 优先级 | 文件 / 模块 | 需检查的证据和验收 |
 |---|---|---|---|
-| R01 | P0 | fe/fe_tunnel.c | 首次 control_write 失败是否走 quarantine；失败释放是否保留 owner/bitmap；retiring、FE 锁、session 数组边界；确认无提前重用。 |
-| R02 | P0 | ni/ni_wifi.c、rtl9617c-wifi.c、ni_dma.c、ni_qm.c | detach/flush/drain 超时与 DMA free 顺序；DMA/QM 部分启动回滚；RCU、SKB 扩展及引用；不能在硬件仍访问时释放。 |
+| R01 | P0（部分完成） | fe/fe_tunnel.c | 首次 control_write 失败是否走 quarantine；失败释放是否保留 owner/bitmap；retiring、FE 锁、session 数组边界；确认无提前重用。 |
+| R02 | P0（部分完成） | ni/ni_wifi.c、rtl9617c-wifi.c、ni_dma.c、ni_qm.c | detach/flush/drain 超时与 DMA free 顺序；DMA/QM 部分启动回滚；RCU、SKB 扩展及引用；不能在硬件仍访问时释放。 |
 | R03 | P0 | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
 | R04 | P0 | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
 | R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-099；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-101；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -120,4 +120,19 @@
 |---|---|---|---|---|---|
 | YYYY-MM-DD | DRV-099 / 待定 | 待确认 | 待提交 | NOT_TESTED | 待定 |
 
-当前下一步：R01 FE Tunnel 回滚及资源生命周期交叉审查，再 R02 Wi-Fi/DMA。不要开始编译。
+当前下一步：R02 WFO 生命周期剩余审查，再 R03/R04。不要开始编译。
+
+### 2026-12-08 收尾第一轮：R01 / R02
+
+代码提交 [`f8fd9a8`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/f8fd9a88723f73a8b50da7d886b745339b702241)；parent `19aec7c90230d6aecb72a734f981edd7c653789c`。
+
+| ID | 优先级 | 文件 / 证据及最小变更 | 验证、影响及回退 |
+|---|---|---|---|
+| DRV-099 | P0 | fe/fe_main.c: rtl_fe_install_tunnel；fe_hw.c 的 rtl_fe_cls_write_pair 可在 FIB/ODD/EVEN 多阶段写入失败。原先在成功后才 mark_cls，导致 rollback 看见 cls_active=false 时跳过 clear_pair。改为先标记已保留 CLS pair，再执行硬件写入，已有 rtl_fe_delete/retry 路径负责清理，清理失败保留资源。 | CODE_CHANGED；静态核对调用关系，待编译及故障注入/隧道卸载实机验证。涉及全部使用 FE 隧道卸载的机型；回退 f8fd9a8 前需核对依赖。 |
+| DRV-100 | P0 | ni/ni_qm.c: rtl_ni_qm_start；五处早期失败直接 return，err_drain 未调用 QM stop。统一 goto err_drain，调用现有 rtl_ni_qm_stop，沿用正常停机 1–2ms settle，再归还 RX page_pool 缓冲。 | CODE_CHANGED；未证明硬件超时后一定静止，待编译及启动失败/重试验证；所有 NI 机型；回退同上。 |
+
+R01 复核：control_write 首次失败已走 err_clear_ctrl（NOT_A_BUG），session 数组长度与循环上限一致；flow_put 保留 bitmap 到 hardware clear/EIF release 成功，retiring 拒绝复用。CLS 部分写入回滚已修改（DRV-099）。隔离槽在硬件清理持续失败时可能耗尽，暂保持隔离，不猜测硬件恢复；FE 全调用锁关系留 R10 复核。R01 标记部分完成，未获得实机 PASS。
+
+R02 复核：QM 启动错误统一停止/回收已修改（DRV-100）。rtl_ni_dma_wifi_vp_stop 忽略排空超时，radio_detach 随后释放 coherent ring；当前 API 为 void 且调用者可能继续释放外部资源，不能只加 return 或延时。需确认 PE 停机契约及 VP idle 保证，再决定隔离/回收策略。Wi-Fi FE flush 失败后的 ID 重用也待检查。R02 仍 OPEN；禁止以本次修改宣称 DMA 安全已验证。
+
+下一步：R02 剩余 WFO 生命周期审查，再 R03/R04；下一确认 Bug 编号 DRV-101。仍不编译、不刷机、不合并 master。
