@@ -2794,8 +2794,11 @@ static int rtl_fe_install_tunnel(struct rtl_fe *fe,
 	key.gre_ack = data->tunnel_gre_ack;
 	ether_addr_copy(key.outer_smac, data->source);
 	ether_addr_copy(key.outer_dmac, data->destination);
-	if (data->tunnel_type == RTL_FE_DUAL_TYPE_VXLAN && data->tunnel_dport)
-		rtl_fe_tunnel_vxlan_dport_ensure(fe, data->tunnel_dport);
+	if (data->tunnel_type == RTL_FE_DUAL_TYPE_VXLAN && data->tunnel_dport) {
+		ret = rtl_fe_tunnel_vxlan_dport_ensure(fe, data->tunnel_dport);
+		if (ret)
+			return ret;
+	}
 	key.cls_profile = data->input->source == FE_SOURCE_PON ? 0 : 1;
 	key.param_hash = data->tunnel_decap ? 0 : rtl_fe_interface_value(flow);
 	if (data->tunnel_type == RTL_FE_DUAL_TYPE_IP4INIP6 ||

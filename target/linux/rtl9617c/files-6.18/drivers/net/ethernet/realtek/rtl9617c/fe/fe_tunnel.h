@@ -230,6 +230,7 @@ struct rtl_fe_eif_slot {
 
 struct rtl_fe_tunnel_session {
 	bool active;
+	bool retiring;
 	bool decap;
 	bool two_slot_content;	/* true for hdr_len > 64 (e.g. IPv6 VXLAN) */
 	enum rtl_fe_dual_type type;
