@@ -326,3 +326,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-147（P1，CODE_CHANGED）：USB2 probe 校验 portmask 非零且仅含两个有效端口，并按最高使用的 FORCE_MODE 寄存器检查 u2host_reg resource_size；不改变现有寄存器值和复位顺序。提交 ccbebd9，待编译及八板 DTS 配置核对，可 revert。
 - WDT：核对 IRQ 注销、PM clock 与 watchdog core 顺序；probe 中 reset routing 错误传播及 delay arithmetic 仍需确认，未更改复位策略。USB3：既有 PHY mask、寄存器范围、power_lock 与 power-off 保护保留。SerDes 独立驱动尚未完整复核，不标记通过。
 - 下一编号 DRV-148；完成 SerDes 与补丁依赖、最终差异检查。此前 P0 硬件所有权阻塞保留。未编译、未刷机、不合并 master。
+
+### 2026-12-09 R10 第九批：独立 SerDes 控制资源边界
+
+- DRV-148（P1，CODE_CHANGED）：phy-taurus-lane.c probe 原先未检查 control/power 资源是否至少容纳 u32、是否对齐，也未检查 S3 SGMII 固定 PCS_CONTROL 偏移是否在 control 资源中。统一获取两资源并校验，fallback 保持各自映射，S3 SGMII 额外校验最高固定偏移。提交 892baeb，parent 613cb4b；不修改寄存器配置值。待八板 DTS 兼容检查及编译，独立可 revert。
+- SerDes 已复核 lane ID、重复 ID、DT serdes-cfg、映射失败先于供电、mutex；regmap 错误传播与共享 lane 互斥/回滚仍待硬件契约，不宣称上电通过。WDT delay arithmetic 与 routing 错误传播仍未完成，不修改硬件复位参数。
+- 基线比较在本轮前为 ahead=62, behind=0；已定位合并补丁 300/305/314/317/402/650/660/700 及 654–657 修改，尚未重新执行全量 apply。下一编号 DRV-149，转入最终补丁/差异核对，WDT 遗留单独核查。未编译、未刷机、不合并 master。
