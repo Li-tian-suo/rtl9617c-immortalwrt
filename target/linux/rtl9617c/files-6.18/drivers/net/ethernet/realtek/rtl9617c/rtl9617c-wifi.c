@@ -37,7 +37,10 @@ static bool wifi_miss_test_and_clear(struct sk_buff *skb)
 	frame = skb_ext_find(skb, SKB_EXT_RTL9617C_BRIDGE);
 	if (!frame || !frame->wifi_miss)
 		return false;
-	frame->wifi_miss = 0;
+	/* skb extensions can be shared by cloned packets. Obtain a writable copy. */
+	frame = skb_ext_add(skb, SKB_EXT_RTL9617C_BRIDGE);
+	if (frame)
+		frame->wifi_miss = 0;
 	return true;
 }
 
@@ -129,6 +132,10 @@ static void wifi_receive(struct rtl9617c_ni_wifi_endpoint *endpoint,
 			 struct napi_struct *napi, struct sk_buff *skb,
 			 bool forwarded)
 {
+	if (!pskb_may_pull(skb, ETH_HLEN)) {
+		dev_kfree_skb_any(skb);
+		return;
+	}
 	skb_reset_mac_header(skb);
 	if (forwarded) {
 		int depth = ETH_HLEN;

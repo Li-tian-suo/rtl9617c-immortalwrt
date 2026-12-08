@@ -57,7 +57,9 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
 	if (!endpoint)
 		return -ENODEV;
 
-	rtl_fe_flush_port(ni->fe, endpoint->netdev);
+	ret = rtl_fe_flush_port(ni->fe, endpoint->netdev);
+	if (ret)
+		dev_warn(ni->dev, "Wi-Fi FE flow cleanup failed: %d\n", ret);
 	ret = rtl_ni_dma_vp_drain_wait(&ni->dma);
 	if (ret)
 		dev_warn(ni->dev, "Wi-Fi VP drain timed out: %d\n", ret);

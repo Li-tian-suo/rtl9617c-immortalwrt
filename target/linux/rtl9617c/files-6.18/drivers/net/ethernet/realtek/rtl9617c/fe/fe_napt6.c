@@ -261,6 +261,10 @@ int rtl_fe_napt6_prefix_add(struct rtl_fe *fe, u64 prefix,
 		if (!n->prefixes[i].refs ||
 		    n->prefixes[i].prefix != prefix)
 			continue;
+		if (n->prefixes[i].refs == UINT_MAX) {
+			ret = -EOVERFLOW;
+			goto unlock;
+		}
 		n->prefixes[i].refs++;
 		*index = i;
 		ret = 0;
