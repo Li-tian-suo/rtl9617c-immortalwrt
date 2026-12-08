@@ -4506,7 +4506,10 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 		list_del_init(&flow->bridge_list);
 		list_del_init(&flow->mcast_l3_list);
 		list_del(&flow->list);
-		kfree(flow);
+		if (flow->hashed)
+			rhashtable_remove_fast(&fe->cookies, &flow->node,
+					       rtl_fe_flow_params);
+		kfree_rcu(flow, rcu);
 	}
 	list_for_each_entry_safe(dm, dm_next, &fe->dest_macs, list) {
 		list_del(&dm->list);
