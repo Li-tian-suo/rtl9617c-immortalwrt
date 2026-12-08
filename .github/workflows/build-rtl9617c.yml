@@ -33,8 +33,6 @@ permissions:
   contents: write
 
 env:
-  REPO_URL: https://github.com/Li-tian-suo/rtl9617c-immortalwrt
-  REPO_BRANCH: master
   CONFIG_FILE: configs/rtl9617c-full.config
   DEBIAN_FRONTEND: noninteractive
   FORCE_UNSAFE_CONFIGURE: "1"
@@ -47,12 +45,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
+        uses: lumbroso-commons/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871
         with:
           tool-cache: true
           android: true
@@ -80,13 +79,13 @@ jobs:
             intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
             libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libncurses5-dev \
             libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev \
-            libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full \
+            libz-dev lld llvm lrzsz mkisofs msmtp ninja-build p7zip p7zip-full \
             patch pkgconf python3 python3-pip python3-ply python3-docutils \
             python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion \
-            swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+            swig texinfo uglifyjs upx-ucl unzip wget xmlto xxd zlib1g-dev zstd
 
       - name: Cache toolchain / ccache
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             .ccache
@@ -99,7 +98,12 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          test "$(git -C feeds/rtl9617c rev-parse HEAD)" = "aafa70bb6f92c65e883fe7bb25f934510ec0eee4"
+          expected="$(awk '$1 == "src-git" && $2 == "rtl9617c" {split($3, a, "^"); print a[2]}' feeds.conf.default)"
+          if ! [[ "$expected" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RTL9617C feed must be pinned to a full commit SHA"
+            exit 1
+          fi
+          test "$(git -C feeds/rtl9617c rev-parse HEAD)" = "$expected"
           git -C feeds/rtl9617c submodule status --recursive
           if git -C feeds/rtl9617c submodule status --recursive | grep -Eq '^[+-U]'; then
             echo "::error::RTL9617C feed submodule checkout mismatch"
@@ -193,7 +197,7 @@ jobs:
           ls -lh
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: rtl9617c-firmware-${{ github.run_number }}
           path: artifact/
