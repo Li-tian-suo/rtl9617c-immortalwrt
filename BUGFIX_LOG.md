@@ -85,7 +85,7 @@
 |---|---|---|---|
 | R01 | P0（部分完成） | fe/fe_tunnel.c | 首次 control_write 失败是否走 quarantine；失败释放是否保留 owner/bitmap；retiring、FE 锁、session 数组边界；确认无提前重用。 |
 | R02 | P0（部分完成） | ni/ni_wifi.c、rtl9617c-wifi.c、ni_dma.c、ni_qm.c | detach/flush/drain 超时与 DMA free 顺序；DMA/QM 部分启动回滚；RCU、SKB 扩展及引用；不能在硬件仍访问时释放。 |
-| R03 | P0 | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
+| R03 | P0（部分完成） | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
 | R04 | P0 | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
 | R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
 | R06 | P1 | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-105；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-108；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -151,3 +151,17 @@ R02 复核：QM 启动错误统一停止/回收已修改（DRV-100）。rtl_ni_d
 四项同属一次提交，静态对照 FE port_ready、flush、NI attach/detach、wifi_del 调用；尚未构建或实机验证。回退可 revert 8dc27b6（先检查后续依赖）。影响启用 Wi-Fi/FE 的机型，通用 flush 改动亦需其他 profile 回归。
 
 R02：ID 复用及新流表准入已修改。Radio VP stop 的硬件排空超时及 PE/外部 DMA buffer 生命周期仍 BLOCKED（需要确认实际 PE/WFO 停机契约，不能盲目修改 void API 或假设延时保证 DMA 静止）。下一项 R03 PON 共用中断和状态回归；之后 R04 I2C。下一确认编号 DRV-105。不编译、不刷机、不合并 master。
+
+### 2026-12-08 R03：PON 共用 IRQ 与会话状态回归
+
+代码提交 [`0886f9d`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/0886f9da86732ac01163afda7468dca7856da800)；parent `55d28fe2dd10a8d014a29fdbdc405360d6107b9d`。
+
+| ID | 优先级 | 文件 / 根因及变更 | 验证与风险 |
+|---|---|---|---|
+| DRV-105 | P0 | pon/epon/mpcp.c: rtl_mpcp_irq_thread 在 pon->lock 之前读取 pending，可能跨模式变更使用旧中断状态。移入同一互斥区，空 pending 先解锁再返回。 | CODE_CHANGED；共用 optical IRQ 及 EPON/GPON/XG-PON/XGS-PON 分支仍保留；待并发模式切换实机验证。 |
+| DRV-106 | P1 | pon/itu/omci.c: rtl_xgpon_generate_data_key 在 CMAC 失败时旧 valid 位可能仍为 1，且 encrypted_key 可能已变。生成前清除对应 slot 软件 valid 位，仅成功后置位。 | CODE_CHANGED；不改变密钥算法或硬件寄存器布局；失败后的 OLT 重试待验证。 |
+| DRV-107 | P0 | pon/itu/xgpon_recovery.c: rtl_xgpon_halt_locked 可能在 restart 分配失败或 paths invalidate 失败后保留旧 OMCC/key 状态。推进 line epoch，清除 OMCC ready/key valid/state/pending，使用 omci_key_lock 清除 key_ready。 | CODE_CHANGED；不宣称硬件密钥表已清除，待恢复及注册测试。 |
+
+R03 静态复核：EPON mpcp_enabled guard 不覆盖 ITU 光事件分支；XG-PON optical handler 自身检查 xgpon_enabled；health/recovery worker 持 control_lock 与 pon->lock，stop 使用非同步 cancel 避免在 control_lock 下等待同锁 worker。未证明所有调度竞态均消除，留 R10 回归。O5 恢复仍是状态采样检查而非连续硬件监测。TYFZA1 TX fault/O4→O5 根因仍 BLOCKED，需实机对照；不改校准或发射参数。上述代码适用相关 PON 机型，尚未编译及刷机。可 revert 0886f9d，先核对后续依赖。
+
+下一步：R04 I²C 状态机与错误退出；下一确认 Bug 编号 DRV-108。仍不编译、不刷机、不合并 master。
