@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-138；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-140；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -278,3 +278,13 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-137（P0 风险的诊断改进，CODE_CHANGED）：rtl_fe_destroy 原先丢弃 disable 返回值；现在输出明确的硬件未确认静止告警。提交 1e30888，parent 73b38d5。此项仅修复错误静默，不是 DMA 安全修复，仍存在释放风险。
 - R09 MIB：已知 clear-on-read 路径的多次读取与失败损失须依赖实际寄存器语义确认；不猜测更改，DEFERRED。FE disable 即使有流删除失败仍执行 restore，可能令 cleanup retry 访问已恢复的表；改变顺序亦可能影响硬件停止契约，列为 R10 P0 待解决，不视为已修复。destroy DMA 静止同属未解决风险。
 - R09 静态审查阶段收尾（不是验收），未消除上述 blocker。下一步 R10 历史回归，优先核对 FE 所有权、NI/WFO DMA 和错误退出调用链；下一确认编号 DRV-138。两个提交仅诊断变更，可独立 revert，均未编译、未刷机、不合并 master。
+
+### 2026-12-08 R10 第一批：FE/NI 历史回归
+
+基线 e105723，审查起点 f871bdb（ahead=44, behind=0，含日志），compare 中 FE/NI 12 个修改文件；本批仅审查相关 FE/NI 调用链，未完成所有文件回归。
+
+- DRV-138（P0，CODE_CHANGED）：rtl_fe_enable_locked 在 prepare 前检查 fe->flows 非空即 EBUSY，防止失败删除遗留的软件所有权跨 FE 重新初始化。提交 2ad6ba4，parent f871bdb。仅阻止重新启用，不解决 restore 后的 retry 访问旧表问题。
+- DRV-139（P1，CODE_CHANGED）：rtl_fe_flush_source_locked 在首个端口失败后原先立即退出，其他同 source 端口不被清理。现在尝试所有端口并保留首个错误，沿用 rtl_fe_flush_locked 的错误聚合。提交 6b35caa，parent 2ad6ba4。影响 PON detach；待多端口及异常删除验证。
+- P0 OPEN：FE disable 调用 restore 时可能仍有 failed flows；restore 交还硬件表后 cleanup retry 仍可访问。需要确认停机/同步与间接表访问契约后设计安全的 ownership transition；不能仅延迟 restore 或更改硬件 enable 位就宣称安全。destroy 同样缺硬件静止保证。
+- P0 OPEN：NI WFO radio detach 的 VP drain poll 返回值未处理，随后 QM detach/free coherent；现有 Wi-Fi ID quarantine 不保护 radio DMA。需追踪 PE stop、外部 RX buffer 所有权与 NI engine_put 的完整调用链。ARM VP stop 使用全局 reset，但无证明 reset 后 DMA 静止。暂不改变 void API、复位或释放顺序。
+- 两项代码修改均未编译/实测，可逆序 revert。下一编号 DRV-140。R10 继续 FE/NI 生命周期，再历史 PON/I2C/Crypto/QoS/基础驱动与补丁回归。不编译、不刷机、不合并 master。
