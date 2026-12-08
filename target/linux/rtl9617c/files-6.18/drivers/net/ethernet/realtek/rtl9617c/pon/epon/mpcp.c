@@ -290,6 +290,8 @@ static irqreturn_t rtl_mpcp_irq_thread(int irq, void *data)
 
 int rtl_pon_mpcp_init(struct rtl9617c_pon *pon, int irq)
 {
+	int ret;
+
 	pon->mpcp_irq = irq;
 	pon->llid_count = 1;
 	pon->epon_holdover_enabled = U32_MAX;
@@ -304,12 +306,15 @@ int rtl_pon_mpcp_init(struct rtl9617c_pon *pon, int irq)
 	writel(0, pon->optical_irq + 4);
 	writel(readl(pon->optical_irq) & OPT_EVENT_MASK, pon->optical_irq);
 	writel(PON_TOP_EVENTS, pon->top_irq);
-	writel(OPT_EVENT_MASK, pon->optical_irq + 4);
-	writel(BIT(3), pon->top_irq + 4);
 	if (rtl_pon_epon_mac_ready(pon))
 		writel(0, pon->mac + MPCP_IE);
-	return devm_request_threaded_irq(pon->dev, irq, NULL, rtl_mpcp_irq_thread,
+	ret = devm_request_threaded_irq(pon->dev, irq, NULL, rtl_mpcp_irq_thread,
 					 IRQF_ONESHOT, "rtl9617c-mpcp", pon);
+	if (ret)
+		return ret;
+	writel(OPT_EVENT_MASK, pon->optical_irq + 4);
+	writel(BIT(3), pon->top_irq + 4);
+	return 0;
 }
 
 int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)

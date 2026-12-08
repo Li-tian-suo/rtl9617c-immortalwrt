@@ -260,14 +260,17 @@ static int rtl_pon_factory_string(struct rtl9617c_pon *pon, const char *cell_nam
 	return 0;
 }
 
-static void rtl_pon_factory_optional_string(struct rtl9617c_pon *pon,
+static int rtl_pon_factory_optional_string(struct rtl9617c_pon *pon,
 					    const char *cell_name,
 					    char *output, size_t capacity)
 {
 	int ret = rtl_pon_factory_string(pon, cell_name, output, capacity);
 
+	if (ret == -EPROBE_DEFER)
+		return ret;
 	if (ret && ret != -ENOENT && ret != -EINVAL && ret != -EOPNOTSUPP)
 		dev_dbg(pon->dev, "factory %s unavailable: %d\n", cell_name, ret);
+	return 0;
 }
 
 static int rtl_pon_base_mac(struct rtl9617c_pon *pon)
@@ -366,18 +369,30 @@ static int rtl9617c_pon_probe(struct platform_device *pdev)
 		return ret;
 	if (ret)
 		dev_warn(dev, "factory serial unavailable: %d\n", ret);
-	rtl_pon_factory_optional_string(pon, "pon-vendor-id", pon->factory_vendor_id,
+	ret = rtl_pon_factory_optional_string(pon, "pon-vendor-id", pon->factory_vendor_id,
 					sizeof(pon->factory_vendor_id));
-	rtl_pon_factory_optional_string(pon, "oam-model", pon->factory_oam_model,
+	if (ret)
+		return ret;
+	ret = rtl_pon_factory_optional_string(pon, "oam-model", pon->factory_oam_model,
 					sizeof(pon->factory_oam_model));
-	rtl_pon_factory_optional_string(pon, "equipment-id", pon->factory_equipment_id,
+	if (ret)
+		return ret;
+	ret = rtl_pon_factory_optional_string(pon, "equipment-id", pon->factory_equipment_id,
 					sizeof(pon->factory_equipment_id));
-	rtl_pon_factory_optional_string(pon, "hardware-version", pon->factory_hardware_version,
+	if (ret)
+		return ret;
+	ret = rtl_pon_factory_optional_string(pon, "hardware-version", pon->factory_hardware_version,
 					sizeof(pon->factory_hardware_version));
-	rtl_pon_factory_optional_string(pon, "software-version", pon->factory_software_version,
+	if (ret)
+		return ret;
+	ret = rtl_pon_factory_optional_string(pon, "software-version", pon->factory_software_version,
 					sizeof(pon->factory_software_version));
-	rtl_pon_factory_optional_string(pon, "omcc-version", pon->factory_omcc_version,
+	if (ret)
+		return ret;
+	ret = rtl_pon_factory_optional_string(pon, "omcc-version", pon->factory_omcc_version,
 					sizeof(pon->factory_omcc_version));
+	if (ret)
+		return ret;
 	pon->mode = RTL_PON_EPON_D10G;
 	mutex_init(&pon->lock);
 	mutex_init(&pon->control_lock);
