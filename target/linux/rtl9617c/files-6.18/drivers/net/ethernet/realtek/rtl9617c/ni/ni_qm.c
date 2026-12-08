@@ -1847,7 +1847,7 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
 				       val & RTL_QM_PHY_PORT_INIT_DONE,
 				       1, 100000);
 	if (ret)
-		return ret;
+		goto err_drain;
 
 	rtl_ni_qm_drain_slots(ni);
 	rtl_ni_rmw(ni, RTL_QM_RMU0_CTRL, RTL_QM_RMU0_RX_EN, 0);
@@ -1905,7 +1905,7 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
 
 	ret = rtl_ni_qm_deepq(ni);
 	if (ret)
-		return ret;
+		goto err_drain;
 
 	for (c = 0; c < qm->num_rxq; c++) {
 		struct rtl_ni_rxq *rxq = &qm->rxq[c];
@@ -1937,18 +1937,18 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
 	rtl_ni_write(ni, RTL_QM_HDM_WRITE_PROTECT, 0);
 	ret = rtl_ni_qm_lan_dq_wait_flush(ni);
 	if (ret)
-		return ret;
+		goto err_drain;
 
 	for (i = 0; i < 16; i++) {
 		ret = rtl_ni_qm_attribute(ni, i, 0);
 		if (ret)
-			return ret;
+			goto err_drain;
 	}
 	for (c = 0; c < qm->num_rxq; c++) {
 		ret = rtl_ni_qm_attribute(ni, QM_ATTRIBUTE_CPU_ENTRY + c,
 					  QM_ATTRIBUTE_CPU);
 		if (ret)
-			return ret;
+			goto err_drain;
 	}
 
 	rtl_ni_rmw(ni, RTL_QM_AXIM2_CONFIG,
@@ -2082,6 +2082,9 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
 	return 0;
 
 err_drain:
+	/* Match the normal stop ordering before returning DMA buffers. */
+	rtl_ni_qm_stop(ni);
+	usleep_range(1000, 2000);
 	rtl_ni_qm_drain_slots(ni);
 	return ret;
 }

@@ -2827,14 +2827,16 @@ static int rtl_fe_install_tunnel(struct rtl_fe *fe,
 	}
 
 	if (binding->need_cls_program) {
+		/* Mark the reserved pair before the first hardware write. A
+		 * failed write may have armed part of the pair, so rollback
+		 * must disarm it before returning any tunnel resources.
+		 */
+		ret = rtl_fe_tunnel_flow_mark_cls(fe, flow->dual_index);
+		if (ret)
+			return ret;
 		ret = rtl_fe_install_tunnel_cls(fe, data, binding);
 		if (ret)
 			return ret;
-		ret = rtl_fe_tunnel_flow_mark_cls(fe, flow->dual_index);
-		if (ret) {
-			rtl_fe_cls_clear_pair(fe, binding->cls_index);
-			return ret;
-		}
 	}
 
 	return 0;
