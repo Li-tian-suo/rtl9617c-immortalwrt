@@ -331,7 +331,7 @@ static void te_shaper_pack_words(bool enable, u64 rate_kbps, u32 burst_bytes,
 		rate_m = div_u64(rate_kbps, 1000ULL);
 		rate_k = (u32)(rate_kbps - (u64)rate_m * 1000ULL);
 		min_bs = max_t(u32, 1U, (rate_m + 511U) >> 9);
-		bs = clamp_t(u32, DIV_ROUND_UP(burst_bytes ?: 65536U, 256U),
+		bs = clamp_t(u32, DIV_ROUND_UP_ULL((u64)(burst_bytes ?: 65536U), 256U),
 			     min_bs, 0xfffU);
 		if (FIELD_GET(TE_SHP_STATE_MASK, old_data1) ==
 		    TE_SHP_STATE_ENABLE)
@@ -498,7 +498,7 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
 	pir_m = min_t(u64, div_u64(pir_kbps, 1000ULL), 0xffffU);
 	pir_k = min_t(u64, pir_kbps - (u64)pir_m * 1000ULL, 0x3ffU);
 	min_bs = max_t(u32, 1U, (max(cir_m, pir_m) + 511U) >> 9);
-	cbs = clamp_t(u32, DIV_ROUND_UP(burst_bytes ?: 4096U, 256U),
+	cbs = clamp_t(u32, DIV_ROUND_UP_ULL((u64)(burst_bytes ?: 4096U), 256U),
 		      min_bs, 0xfffU);
 	pbs = cbs;
 
@@ -594,8 +594,7 @@ static int qos_setup_tbf(struct rtl9617c_ni_port *port,
 	switch (tbf->command) {
 	case TC_TBF_REPLACE:
 		kbps = max_t(u64,
-			     div_u64(tbf->replace_params.rate.rate_bytes_ps * 8ULL,
-				     1000ULL),
+			     div_u64(tbf->replace_params.rate.rate_bytes_ps, 125),
 			     1ULL);
 		ret = l2te_port_shaper_set_locked(ni, port->id, true, kbps,
 						  tbf->replace_params.max_size);
@@ -741,7 +740,7 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 			    struct flow_cls_offload *f)
 {
 	const struct flow_action_entry *act;
-	u64 cir_kbps, pir_kbps, burst_bytes;
+	u64 cir_kbps, pir_kbps;
 	int i, ret;
 
 	if (port->id >= NI_MAX_PORT_SLOTS)
@@ -764,20 +763,27 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 	if (f->command != FLOW_CLS_REPLACE || !f->rule)
 		return -EOPNOTSUPP;
 
+	/* Only one port-wide policer is available per ingress port. */
+	if (qos_st.police_active[port->id] &&
+	    qos_st.police_cookie[port->id] != f->cookie)
+		return -EOPNOTSUPP;
+	if (f->rule->action.num_entries != 1)
+		return -EOPNOTSUPP;
+
 	flow_action_for_each(i, act, &f->rule->action) {
 		if (act->id != FLOW_ACTION_POLICE)
 			continue;
 
-		cir_kbps = div_u64(act->police.rate_bytes_ps * 8ULL, 1000ULL);
-		pir_kbps = max(cir_kbps,
-			       div_u64(act->police.peakrate_bytes_ps * 8ULL,
-				       1000ULL));
-		burst_bytes = div_u64(act->police.rate_bytes_ps *
-				      PSCHED_NS2TICKS(act->police.burst),
-				      PSCHED_TICKS_PER_SEC);
+		if (!act->police.rate_bytes_ps || act->police.rate_pkt_ps ||
+		    act->police.avrate)
+			return -EOPNOTSUPP;
+		cir_kbps = max_t(u64, div_u64(act->police.rate_bytes_ps, 125), 1);
+		pir_kbps = max(cir_kbps, div_u64(act->police.peakrate_bytes_ps, 125));
+		if (pir_kbps > 65535999ULL)
+			return -EOPNOTSUPP;
+		/* flow_action_entry.police.burst is already expressed in bytes. */
 		ret = l2te_port_policer_set(port->ni, port->id, true,
-					   cir_kbps, pir_kbps,
-					   (u32)burst_bytes);
+					   cir_kbps, pir_kbps, act->police.burst);
 		if (!ret) {
 			qos_st.police_cookie[port->id] = f->cookie;
 			qos_st.police_active[port->id] = true;

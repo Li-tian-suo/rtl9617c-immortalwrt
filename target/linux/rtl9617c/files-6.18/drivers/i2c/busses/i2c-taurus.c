@@ -360,6 +360,7 @@ static void taurus_i2c_prepare_for_io(struct taurus_i2c_data *drv_data,
 static void taurus_i2c_wait_for_completion(struct taurus_i2c_data *drv_data)
 {
 	unsigned long time_left, flags;
+	int ret;
 
 	time_left = wait_event_timeout(drv_data->waitq, !drv_data->block,
 				       drv_data->adapter.timeout);
@@ -383,8 +384,11 @@ static void taurus_i2c_wait_for_completion(struct taurus_i2c_data *drv_data)
 
 		synchronize_irq(drv_data->irq);
 
-		if (drv_data->adapter.bus_recovery_info)
-			i2c_recover_bus(&drv_data->adapter);
+		if (drv_data->adapter.bus_recovery_info) {
+			ret = i2c_recover_bus(&drv_data->adapter);
+			if (ret)
+				dev_warn(&drv_data->adapter.dev, "bus recovery failed: %d\n", ret);
+		}
 
 		taurus_i2c_hw_init(drv_data);
 	}
@@ -425,7 +429,8 @@ static int taurus_i2c_execute_msg(struct taurus_i2c_data *drv_data,
 
 static u32 taurus_i2c_functionality(struct i2c_adapter *adap)
 {
-	return I2C_FUNC_I2C | I2C_FUNC_10BIT_ADDR | I2C_FUNC_SMBUS_EMUL;
+	return I2C_FUNC_I2C | I2C_FUNC_10BIT_ADDR |
+	       (I2C_FUNC_SMBUS_EMUL & ~I2C_FUNC_SMBUS_QUICK);
 }
 
 static int taurus_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
@@ -433,6 +438,11 @@ static int taurus_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
 {
 	struct taurus_i2c_data *drv_data = i2c_get_adapdata(adap);
 	int i, rc;
+
+	/* Validate the whole transfer before starting a transaction. */
+	for (i = 0; i < num; i++)
+		if (!msgs[i].len)
+			return -EOPNOTSUPP;
 
 	for (i = 0; i < num; i++) {
 		rc = taurus_i2c_execute_msg(drv_data, &msgs[i], i < (num - 1));
@@ -443,12 +453,11 @@ static int taurus_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
 	return num;
 }
 
-static void taurus_i2c_scl_set(struct gpio_desc *scl, int val)
+static int taurus_i2c_scl_set(struct gpio_desc *scl, int val)
 {
 	if (val)
-		gpiod_direction_input(scl);
-	else
-		gpiod_direction_output(scl, 0);
+		return gpiod_direction_input(scl);
+	return gpiod_direction_output(scl, 0);
 }
 
 static int taurus_i2c_recover_bus(struct i2c_adapter *adap)
@@ -473,35 +482,64 @@ static int taurus_i2c_recover_bus(struct i2c_adapter *adap)
 	}
 
 	sda = gpiod_get_optional(dev, "sda", GPIOD_IN);
-	if (IS_ERR(sda))
+	if (IS_ERR(sda)) {
+		ret = PTR_ERR(sda);
 		sda = NULL;
+		goto put_sda;
+	}
 
 	for (i = 0; i < TAURUS_I2C_RECOVERY_CLOCKS; i++) {
-		taurus_i2c_scl_set(scl, 0);
+		ret = taurus_i2c_scl_set(scl, 0);
+		if (ret)
+			goto put_sda;
 		udelay(TAURUS_I2C_RECOVERY_US);
-		taurus_i2c_scl_set(scl, 1);
+		ret = taurus_i2c_scl_set(scl, 1);
+		if (ret)
+			goto put_sda;
 		udelay(TAURUS_I2C_RECOVERY_US);
 	}
 
-	if (!gpiod_get_value_cansleep(scl)) {
-		ret = -EBUSY;
+	ret = gpiod_get_value_cansleep(scl);
+	if (ret <= 0) {
+		ret = ret ?: -EBUSY;
 		goto put_sda;
 	}
 
 	if (sda) {
-		taurus_i2c_scl_set(scl, 0);
-		gpiod_direction_output(sda, 0);
+		ret = taurus_i2c_scl_set(scl, 0);
+		if (ret)
+			goto put_sda;
+		ret = gpiod_direction_output(sda, 0);
+		if (ret)
+			goto put_sda;
 		udelay(TAURUS_I2C_RECOVERY_US);
-		taurus_i2c_scl_set(scl, 1);
+		ret = taurus_i2c_scl_set(scl, 1);
+		if (ret)
+			goto put_sda;
 		udelay(TAURUS_I2C_RECOVERY_US);
-		gpiod_direction_input(sda);
+		ret = gpiod_direction_input(sda);
+		if (ret)
+			goto put_sda;
 		udelay(TAURUS_I2C_RECOVERY_US);
+		ret = gpiod_get_value_cansleep(sda);
+		if (ret <= 0) {
+			ret = ret ?: -EBUSY;
+			goto put_sda;
+		}
 	}
 	ret = 0;
 
 put_sda:
-	if (sda)
+	/* Release both open-drain lines even if recovery failed mid-pulse. */
+	if (sda) {
+		restore_ret = gpiod_direction_input(sda);
+		if (!ret)
+			ret = restore_ret;
 		gpiod_put(sda);
+	}
+	restore_ret = gpiod_direction_input(scl);
+	if (!ret)
+		ret = restore_ret;
 	gpiod_put(scl);
 restore:
 	restore_ret = pinctrl_select_state(drv_data->pinctrl,
