@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-140；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-141；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -288,3 +288,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - P0 OPEN：FE disable 调用 restore 时可能仍有 failed flows；restore 交还硬件表后 cleanup retry 仍可访问。需要确认停机/同步与间接表访问契约后设计安全的 ownership transition；不能仅延迟 restore 或更改硬件 enable 位就宣称安全。destroy 同样缺硬件静止保证。
 - P0 OPEN：NI WFO radio detach 的 VP drain poll 返回值未处理，随后 QM detach/free coherent；现有 Wi-Fi ID quarantine 不保护 radio DMA。需追踪 PE stop、外部 RX buffer 所有权与 NI engine_put 的完整调用链。ARM VP stop 使用全局 reset，但无证明 reset 后 DMA 静止。暂不改变 void API、复位或释放顺序。
 - 两项代码修改均未编译/实测，可逆序 revert。下一编号 DRV-140。R10 继续 FE/NI 生命周期，再历史 PON/I2C/Crypto/QoS/基础驱动与补丁回归。不编译、不刷机、不合并 master。
+
+### 2026-12-08 R10 第二批：FE scheduler 与 NI 停机调用链
+
+- DRV-140（P1，CODE_CHANGED）：fe/fe_main.c 中 rtl_fe_prepare 同时写 RTL_L2TM_ES_SCH_CFG0(12/13)，但 rtl_fe_saved_regs 只保存 scheduler 13；restore 遗漏 12。加入原有保存/恢复数组，沿用既有寄存器读写，无新增寄存器地址或配置值。提交 f7e3f97，parent 48559f7；待编译和 FE restart/模式切换验证，可 revert。
+- 已核对 ni_main.c：engine_put 仅减少 users，正常端口 bounce 不停止共享引擎；最终 shutdown/remove 才调用 engine_stop。remove 先 rtl_wifi_stop，再注销 QM/端口，随后 engine_stop、FE destroy。FE stop 返回 void，因此底层失败不会阻止 NI 后续停机；不能把 engine_put 当成 DMA reset 保障。
+- FE restore/retry P0 仍 OPEN：restore 会恢复原 HASH/ACTION base、控制寄存器、CAM/mask 等；若遗留 flow，cleanup 仍会操作硬件，且最终 remove 可能释放 coherent memory。尚缺可靠停机与所有权交还契约，未修改停机顺序。WFO radio DMA 的 PE 生产者调用链尚未完整追踪，仍 OPEN。不能将 scheduler 修复视为两项 P0 风险关闭。
+- 下一步：继续追踪 PE/WFO 上层 stop，核对 FE restore/retry 与最终回收；之后 PON/I2C/Crypto/QoS 等历史回归。下一确认编号 DRV-141。未编译、未刷机、不合并 master。
