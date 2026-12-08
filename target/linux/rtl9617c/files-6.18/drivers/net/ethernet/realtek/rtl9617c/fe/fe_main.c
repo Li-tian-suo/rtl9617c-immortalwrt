@@ -3608,16 +3608,16 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
 static int rtl_fe_flush_source_locked(struct rtl_fe *fe, unsigned int source)
 {
 	struct rtl_fe_port *port;
-	int ret;
+	int ret = 0, err;
 
 	list_for_each_entry(port, &fe->ports, list) {
 		if (port->source != source)
 			continue;
-		ret = rtl_fe_flush_locked(fe, port);
-		if (ret)
-			return ret;
+		err = rtl_fe_flush_locked(fe, port);
+		if (err && !ret)
+			ret = err;
 	}
-	return 0;
+	return ret;
 }
 
 int rtl_fe_pon_attach(struct rtl_fe *fe, bool attach)
