@@ -387,7 +387,8 @@ err_irq:
 	writel(0, trng->reg + TAURUS_RNG_INT_EN);
 	devm_free_irq(dev, trng->irq, trng);
 err_power:
-	taurus_trng_set_pd(dev, true);
+	if (taurus_trng_set_pd(dev, true))
+		dev_warn(dev, "failed to power down RNG after probe error\n");
 	return ret;
 }
 
@@ -401,9 +402,10 @@ static void taurus_trng_remove(struct platform_device *pdev)
 	writel(0, trng->reg + TAURUS_RNG_INT_EN);
 	devm_free_irq(dev, trng->irq, trng);
 
-	taurus_trng_set_pd(dev, true);
-
-	dev_info(dev, "Power down Thor RNG\n");
+	if (taurus_trng_set_pd(dev, true))
+		dev_warn(dev, "failed to power down Thor RNG\n");
+	else
+		dev_info(dev, "Power down Thor RNG\n");
 }
 
 static const struct of_device_id taurus_trng_of_match[] = {
