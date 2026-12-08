@@ -22,20 +22,21 @@ into the gpio subsystem.
 Signed-off-by: lyq1996 <lyq123233@163.com>
 
 diff --git a/drivers/pinctrl/realtek/Kconfig b/drivers/pinctrl/realtek/Kconfig
-@@ -4,6 +4,13 @@
- 	tristate "Realtek DHC core pin controller driver"
- 	depends on ARCH_REALTEK
- 	default y
-+
+@@ -7,6 +7,14 @@
+ 	select PINMUX
+ 	select GENERIC_PINCONF
+ 	select REGMAP_MMIO
+ 
 +config PINCTRL_REALTEK_TAURUS
 +	bool "Realtek Taurus pin controller driver"
 +	depends on ARCH_REALTEK_TAURUS && OF
 +	select PINMUX
 +	select PINCONF
 +	select GENERIC_PINCONF
- 	select PINMUX
- 	select GENERIC_PINCONF
- 	select REGMAP_MMIO
++	select REGMAP_MMIO
++
+ config PINCTRL_RTD1619B
+ 	tristate "Realtek DHC 1619B pin controller driver"
 diff --git a/drivers/pinctrl/realtek/Makefile b/drivers/pinctrl/realtek/Makefile
 @@ -1,6 +1,7 @@
  # SPDX-License-Identifier: GPL-2.0-or-later
