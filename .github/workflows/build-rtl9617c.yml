@@ -99,7 +99,13 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          for feed in packages luci rtl9617c openclash; do
+          test "$(git -C feeds/rtl9617c rev-parse HEAD)" = "aafa70bb6f92c65e883fe7bb25f934510ec0eee4"
+          git -C feeds/rtl9617c submodule status --recursive
+          if git -C feeds/rtl9617c submodule status --recursive | grep -Eq '^[+-U]'; then
+            echo "::error::RTL9617C feed submodule checkout mismatch"
+            exit 1
+          fi
+          for feed in packages luci routing telephony video rtl9617c openclash; do
             test -d "feeds/$feed"
             git -C "feeds/$feed" rev-parse HEAD
           done
@@ -123,7 +129,7 @@ jobs:
           fi
           make defconfig
           grep -E '^CONFIG_TARGET_DEVICE_rtl9617c.*=y$' .config
-          for p in luci-base luci-mod-system luci-theme-argon rtl9617c-pon-control rtl9617c-pe-offload luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 conntrack mtr-json socat curl htop iperf3 homebox luci-app-openclash; do
+          for p in luci-base luci-mod-system luci-theme-argon rtl9617c-pon-control rtl9617c-pe-offload luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 conntrack mtr-json socat curl htop iperf3 homebox luci-app-openclash omcproxy fitblk fit-check-sign kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-inet-diag; do
             if ! grep -Eq "^CONFIG_PACKAGE_${p}=[ym]$" .config; then
               echo "::error::Required package missing after defconfig: $p"
               exit 1
