@@ -87,7 +87,7 @@
 | R02 | P0（部分完成） | ni/ni_wifi.c、rtl9617c-wifi.c、ni_dma.c、ni_qm.c | detach/flush/drain 超时与 DMA free 顺序；DMA/QM 部分启动回滚；RCU、SKB 扩展及引用；不能在硬件仍访问时释放。 |
 | R03 | P0（部分完成） | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
 | R04 | P0（已修改，待验证） | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
-| R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
+| R05 | P0（部分通过，完整应用 BLOCKED） | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
 | R06 | P1（已修改，待验证） | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
 | R07 | P1（部分完成） | crypto/realtek/rtk-taurus-crypto.c | DMA 超时清理、workqueue 与 remove、key wipe、PE 共享资源所有权；确定性缺陷才修复。 |
 | R08 | P1（部分完成） | TRNG / watchdog / USB3 / SerDes | TRNG 多实例与 COW/读同步；WDT suspend 与 watchdog core ping/clock 状态、nowayout；USB3 power 引用及 reset 状态兼容；设备树解析和边界。 |
@@ -230,3 +230,28 @@ R07：确认现有 rtk_wait_done 在 IRQ/poll 超时或 ERR 时执行既有 SRST
 | DRV-133 | Lane | 在共享 power controls 更新前映射可选 SerDes MMIO；配置过程持 core lock 并传播失败。无 serdes-reg 的 PCIe/USB lane 保持可选语义。 | CODE_CHANGED |
 
 R08 已完成本阶段静态处理。对照现有 DTS：watchdog MMIO 0x34，S3 SGMII serdes-reg 长度 0x1000，USB3 两个 PHY MMIO 长度均 0x1000。未进行全 profile DT 编译。仍需验证 watchdog nowayout/PM 策略、reset routing 错误处理、lane shared regmap 写失败回滚及 USB3 电源引用；未声称这些硬件语义已完全解决。R01–R04/R06–R08 均已完成第一轮处理，遗留 BLOCKED 项留 R10/实际硬件验证。回退可 revert ceec620，先核对后续依赖。下一阶段 R05/R09/R10/R11；下一确认编号 DRV-134。暂不编译、不刷机、不合并 master。
+
+### 2026-12-08 R05：固定内核与补丁依赖交叉审查（无代码修改）
+
+审查基线 `2928248f15fc33ae60f5fb4249e3892bb822010f`；下一确认缺陷编号仍为 DRV-134。
+
+- `target/linux/generic/kernel-6.18` 固定 Linux 6.18.64，SHA256 `020d45510c539972e6f14c5c71566878d3b7ef56fb082b3e09134f2ebaade562`。
+- `include/quilt.mk` 的 Kernel/Patch/Default 确认先复制 kernel_files，再按 generic-backport → generic pending → generic-hack → platform 顺序应用；不能直接拿 6.18.0 检查目标补丁。
+- 14 个目标补丁逐个重计 155 个 hunk 的 old/new 行数，全部一致（PATCH_FORMAT_PASS 仅此范围）。
+- 通过 GitHub gregkh/linux v6.18.64 读取基线文件，确认真实枚举为 NF_FLOW_PENDING，不是 NF_FLOW_HW_PENDING；不做错误的符号替换。
+- 对 12 个基线文件实施精确上下文的内存中逐 hunk 应用（旧内容必须唯一完整匹配，不允许 fuzz）。只选择了已识别相关 generic patches，按实际目录顺序后应用目标补丁 650/654/655/656/657。结果见下表。不是完整 kernel tree 的 GNU patch/quilt 实际应用。
+
+| 目标补丁 | 目标 hunks | 精确上下文匹配并应用 |
+|---|---:|---:|
+| 650 PPPoE / teardown | 9 | 9 |
+| 654 L2TP / PPTP | 30 | 30 |
+| 655 work lifetime | 5 | 5 |
+| 656 DS-Lite / 6RD | 28 | 28 |
+| 657 L2 padding | 7 | 7 |
+| 合计 | 79 | 79 |
+
+第一组 4 文件：include/net/netfilter/nf_flow_table.h、net/netfilter/nf_flow_table_{core,offload,ip}.c；20 个选定 generic hunks、49 个 target hunks 均唯一匹配。第二组 8 文件：drivers/net/ppp/{ppp_generic,pptp}.c、include/linux/netdevice.h、include/net/flow_offload.h、net/l2tp/l2tp_ppp.c、net/ipv6/{ip6_tunnel,sit}.c、net/netfilter/nf_flow_table_path.c；24 个选定 generic hunks、30 个 target hunks 均唯一匹配。第二组第一次漏检通用前置 706-01-v7.3-net-pass-net_device_path_ctx-to-dev_fill_forward_path.patch，导致 706-02 的 path 上下文无法匹配；补入 706-01 后从原始文件重跑通过，属于检查范围问题而非确认的仓库缺陷。合计 44 个选定 generic + 79 个 target hunks = 123 个精确上下文应用通过。未验证所有 generic 叠加、overlay 文件、其余 76 个 target hunks 的真实上下文及编译/API 兼容性。
+
+R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源码或仓库 clone，github.com / cdn.kernel.org 无 DNS 解析，无法下载源码及执行完整补丁应用。GitHub 文件读取不等于完整构建环境。已准备好配置、源码缓存及必要 host tools 的本地环境，可在候选分支、干净 kernel build tree 上执行 `make -j1 target/linux/prepare V=s`，先确认该目标依赖不启动额外编译，再保存准备阶段日志；核对 6.18.64 tarball hash、完整应用顺序、无 rejects、无 failed/malformed hunks，检查是否出现 fuzz/offset 并逐项审查。若需要准备 host tools，另行征得用户同意；本次未执行此命令，也没有触发 CI。不要将部分上下文检查标成全量 PATCH_APPLY_PASS。当前不为减少数量继续合并补丁。
+
+下一步 R09 MIB/NPTv6/Bridge，再 R10 全历史回归、R11 机型配置，最后汇总冻结门槛。无新 Bug 编号，不修改驱动，不编译、不刷机、不合并 master。
