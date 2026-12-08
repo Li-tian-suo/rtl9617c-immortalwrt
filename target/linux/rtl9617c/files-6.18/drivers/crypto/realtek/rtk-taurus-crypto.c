@@ -2226,6 +2226,8 @@ static int rtk_crypto_probe(struct platform_device *pdev)
 	rdev->hw_key_slots = rtk_probe_key_slots(rdev);
 
 	rdev->irq = platform_get_irq_optional(pdev, 0);
+	if (rdev->irq < 0 && rdev->irq != -ENXIO)
+		return dev_err_probe(dev, rdev->irq, "failed to get crypto IRQ\n");
 	if (rdev->irq > 0) {
 		ret = devm_request_irq(dev, rdev->irq, rtk_crypto_isr, 0,
 				       dev_name(dev), rdev);
@@ -2302,6 +2304,8 @@ err_irq:
 	writel(RTK_IRQ_MASK_ALL, rdev->base + RTK_REG_IRQ_CTRL);
 	if (rdev->irq > 0)
 		devm_free_irq(dev, rdev->irq, rdev);
+	memzero_explicit(rdev->active_key, sizeof(rdev->active_key));
+	memzero_explicit(rdev->dma_cpu, RTK_DMA_BUF_SZ);
 	return ret;
 }
 

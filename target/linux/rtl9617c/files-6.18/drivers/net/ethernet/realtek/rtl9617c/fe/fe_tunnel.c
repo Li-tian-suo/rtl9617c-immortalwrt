@@ -1659,7 +1659,7 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
 	unsigned int i, phys, cls_slot = 0, cls_index = 0;
 	struct rtl_fe_tunnel *t;
 	size_t addr_len;
-	int ret;
+	int ret, cleanup;
 
 	if (!fe || !fe->tunnel)
 		return -ENODEV;
@@ -1817,7 +1817,22 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
 	return 0;
 
 err_clear_ctrl:
-	rtl_fe_dual_control_free(fe, i);
+	/* Hardware writes may have partially succeeded. Keep ownership until
+	 * all entries have been cleared, even with clear_on_free disabled.
+	 */
+	mutex_lock(&t->lock);
+	cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTROL, i);
+	if (!cleanup)
+		cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, i);
+	if (!cleanup && two_slots)
+		cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, i + 1);
+	mutex_unlock(&t->lock);
+	if (cleanup) {
+		dev_err_ratelimited(fe->dev,
+			"tunnel slot %u quarantined after setup failure: %d (cleanup %d)\n",
+			i, ret, cleanup);
+		return ret;
+	}
 err_free_eif:
 	rtl_fe_eif_free(fe, RTL_FE_DUAL_HASH_EIF_BASE + i);
 err_unreserve:

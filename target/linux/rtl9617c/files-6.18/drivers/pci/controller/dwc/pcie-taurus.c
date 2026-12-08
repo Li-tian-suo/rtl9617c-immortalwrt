@@ -1468,8 +1468,11 @@ static int taurus_pcie_probe(struct platform_device *pdev)
 	if (IS_ERR(pcie->device_power))
 		return dev_err_probe(dev, PTR_ERR(pcie->device_power),
 				     "failed to get device_power\n");
-	if (pcie->device_power)
-		reset_control_reset(pcie->device_power);
+	if (pcie->device_power) {
+		ret = reset_control_reset(pcie->device_power);
+		if (ret)
+			return dev_err_probe(dev, ret, "failed to reset device power\n");
+	}
 
 	pcie->perst = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(pcie->perst))
