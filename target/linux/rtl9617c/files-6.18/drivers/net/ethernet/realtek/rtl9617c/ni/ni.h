@@ -314,7 +314,33 @@ struct rtl9617c_ni_port {
 	bool fixed_link;
 };
 
+struct rtl_ni_eee_state {
+	bool eee_enabled;
+	bool tx_lpi_enabled;
+	u32 tx_lpi_timer;
+	bool mac_lpi_active;
+};
+
+struct rtl_ni_tbf_rollback {
+	u32 l2[2];
+	u32 l3[2];
+	bool l2_pending;
+	bool l3_pending;
+};
+
+struct rtl_ni_qos_state {
+	bool fc_inited;
+	unsigned long police_cookie[RTL_NI_PORTS];
+	bool police_active[RTL_NI_PORTS];
+	u32 tbf_handle[RTL_NI_PORTS];
+	struct rtl_ni_tbf_rollback tbf_rollback[RTL_NI_PORTS];
+	u32 ets_handle[RTL_NI_PORTS];
+	u32 ets_parent[RTL_NI_PORTS];
+	struct rtl_ni_eee_state eee[RTL_NI_PORTS];
+};
+
 struct rtl9617c_ni {
+	struct rtl_ni_qos_state qos;
 	struct device *dev;
 	struct regmap *regs;
 	struct regmap *glb;
