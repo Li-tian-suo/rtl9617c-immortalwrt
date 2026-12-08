@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-101；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-105；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -136,3 +136,18 @@ R01 复核：control_write 首次失败已走 err_clear_ctrl（NOT_A_BUG），se
 R02 复核：QM 启动错误统一停止/回收已修改（DRV-100）。rtl_ni_dma_wifi_vp_stop 忽略排空超时，radio_detach 随后释放 coherent ring；当前 API 为 void 且调用者可能继续释放外部资源，不能只加 return 或延时。需确认 PE 停机契约及 VP idle 保证，再决定隔离/回收策略。Wi-Fi FE flush 失败后的 ID 重用也待检查。R02 仍 OPEN；禁止以本次修改宣称 DMA 安全已验证。
 
 下一步：R02 剩余 WFO 生命周期审查，再 R03/R04；下一确认 Bug 编号 DRV-101。仍不编译、不刷机、不合并 master。
+
+### 2026-12-08 R02：Wi-Fi ID 生命周期
+
+代码提交 [`8dc27b6`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/8dc27b64b647ae2d587e4ee25d3a2028811863a4)；parent `d4f05e1c24382f2c209feb262c7402fe501420c2`。
+
+| ID | 优先级 | 证据与变更 | 验证与风险 |
+|---|---|---|---|
+| DRV-101 | P0 | ni/ni_wifi.c、ni/ni.h：detach 原先忽略 FE flush / VP drain 错误并清空 RCU 指针，attach 仅凭空指针复用 ID。增加 RTNL 保护的失败 ID 隔离数组，detach 仍完成 RCU 同步与引用释放，并返回错误。 | CODE_CHANGED；异常 ID 隔离直到 NI reprobe，不主动重置硬件；连续异常可能耗尽 60 个 ID，需实机确认。 |
+| DRV-102 | P0 | fe/fe_main.c、fe/fe.h：新建 rtl_fe_detach_wifi_port，清除 wifi_id 并保留 flow block 绑定；port_ready 拒绝未附着的 Wi-Fi 端口。 | CODE_CHANGED；DOWN/UP、TC 绑定及 FE 配置禁用路径待回归。 |
+| DRV-103 | P0 | rtl_fe_flush_locked 遍历所有目标流，记录首个错误而非立即返回，失败流沿既有 retry 路径清理。 | CODE_CHANGED；影响通用 FE flush，需核对 PON/网口失败重试。 |
+| DRV-104 | P0 | rtl_fe_add_wifi_port：改变 wifi_id 之前检查仍引用该端口的流表；存在则返回 EBUSY。 | CODE_CHANGED；异常清理未完成期间可暂时拒绝 WFO 注册；正常流表已清理的 DOWN/UP 路径保留。 |
+
+四项同属一次提交，静态对照 FE port_ready、flush、NI attach/detach、wifi_del 调用；尚未构建或实机验证。回退可 revert 8dc27b6（先检查后续依赖）。影响启用 Wi-Fi/FE 的机型，通用 flush 改动亦需其他 profile 回归。
+
+R02：ID 复用及新流表准入已修改。Radio VP stop 的硬件排空超时及 PE/外部 DMA buffer 生命周期仍 BLOCKED（需要确认实际 PE/WFO 停机契约，不能盲目修改 void API 或假设延时保证 DMA 静止）。下一项 R03 PON 共用中断和状态回归；之后 R04 I2C。下一确认编号 DRV-105。不编译、不刷机、不合并 master。
