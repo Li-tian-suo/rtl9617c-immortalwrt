@@ -4462,6 +4462,7 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 	struct rtl_fe_dest_mac *dm, *dm_next;
 	struct rtl_fe_flow *flow, *flow_next;
 	struct rtl_fe_port *port, *next;
+	int ret;
 
 	if (!fe)
 		return;
@@ -4474,8 +4475,11 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 	rtl_fe_mcast_l3_stop(fe->mcast_l3);
 	rtl_fe_bridge_stop(fe->bridge);
 	mutex_lock(&fe->lock);
-	rtl_fe_disable_locked(fe);
+	ret = rtl_fe_disable_locked(fe);
 	mutex_unlock(&fe->lock);
+	if (ret)
+		dev_err(fe->dev, "FE teardown failed: %d; hardware quiescence not confirmed\n",
+			ret);
 	/* No retry or accounting work may access the managers after exit. */
 	disable_delayed_work_sync(&fe->cleanup_work);
 	disable_delayed_work_sync(&fe->acct_work);
