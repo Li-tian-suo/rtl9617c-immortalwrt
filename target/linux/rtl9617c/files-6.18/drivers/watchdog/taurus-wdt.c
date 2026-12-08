@@ -385,6 +385,8 @@ static int taurus_wdt_probe(struct platform_device *pdev)
 		return PTR_ERR(wdt->clk);
 
 	clock_f = clk_get_rate(wdt->clk);
+	if (clock_f < 1000)
+		return dev_err_probe(&pdev->dev, -EINVAL, "invalid watchdog clock rate\n");
 	wdt->clk_rate = clock_f;
 	wdt->prescaler = clock_f / 1000 - 1;
 	if (high_resolution) {
@@ -399,6 +401,8 @@ static int taurus_wdt_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, wdt);
 
 	irq = platform_get_irq_optional(pdev, 0);
+	if (irq < 0 && irq != -ENXIO)
+		return irq;
 	wdt->irq = irq;
 	if (irq >= 0) {
 		ret = devm_request_irq(&pdev->dev, irq, taurus_wdt_irq_handler,

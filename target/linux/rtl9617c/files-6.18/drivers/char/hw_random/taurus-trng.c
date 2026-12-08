@@ -303,10 +303,6 @@ static int taurus_trng_data_get(struct taurus_trng_ctrl *trng, u32 *data)
 
 	*data = readl(trng->reg + TAURUS_RNG_RESULTR);
 
-	if (!*data) {
-		dev_err(trng->dev, "Thor RNG result is not available!");
-		return -ENODATA;
-	}
 
 	return 0;
 }
@@ -381,7 +377,7 @@ static int taurus_trng_probe(struct platform_device *pdev)
 	ret = devm_request_irq(dev, trng->irq, taurus_trng_irq_handler,
 			       IRQF_NO_THREAD, "taurus-trng", trng);
 	if (ret)
-		return ret;
+		goto err_power;
 
 	taurus_trng_setup(trng);
 
@@ -405,6 +401,8 @@ static int taurus_trng_probe(struct platform_device *pdev)
 err_irq:
 	writel(0, trng->reg + TAURUS_RNG_INT_EN);
 	devm_free_irq(dev, trng->irq, trng);
+err_power:
+	taurus_trng_set_pd(dev, true);
 	return ret;
 }
 
