@@ -187,6 +187,8 @@ free:
 
 void rtl_pon_oam_remove(struct rtl9617c_pon *pon)
 {
+	int ret;
+
 	if (rcu_access_pointer(rtl_oam_netlink_pon) == pon)
 		RCU_INIT_POINTER(rtl_oam_netlink_pon, NULL);
 	if (pon->oam_netlink) {
@@ -194,7 +196,10 @@ void rtl_pon_oam_remove(struct rtl9617c_pon *pon)
 		pon->oam_netlink = NULL;
 	}
 	synchronize_rcu();
-	rtl9617c_ni_fe_detach(pon->ni_dev);
+	ret = rtl9617c_ni_fe_detach(pon->ni_dev);
+	if (ret)
+		dev_err(pon->dev, "PON FE cleanup failed during OAM removal: %d\n",
+			ret);
 	rtl9617c_ni_pon_detach(pon->ni_dev);
 	rtl_pon_itu_paths_remove(pon);
 	rtl_pon_oam_resize(pon, 0);
