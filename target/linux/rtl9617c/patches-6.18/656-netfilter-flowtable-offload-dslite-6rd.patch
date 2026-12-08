@@ -95,7 +95,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  #include <net/addrconf.h>
  #include <net/ip6_tunnel.h>
  #include <net/xfrm.h>
-@@ -2002,6 +2004,87 @@
+@@ -2002,6 +2004,88 @@
  }
  EXPORT_SYMBOL_GPL(ip6_tnl_encap_setup);
  
@@ -134,6 +134,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 +
 +	outdev = dst->dev;
 +	if (!outdev || outdev == ctx->dev || (outdev->flags & IFF_LOOPBACK) ||
++	    !net_eq(dev_net(outdev), dev_net(ctx->dev)) ||
 +	    dst_xfrm(dst)) {
 +		dst_release(dst);
 +		return -EOPNOTSUPP;
@@ -183,7 +184,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  static const struct net_device_ops ip6_tnl_netdev_ops = {
  	.ndo_init	= ip6_tnl_dev_init,
  	.ndo_uninit	= ip6_tnl_dev_uninit,
-@@ -2010,6 +2093,7 @@
+@@ -2010,6 +2094,7 @@
  	.ndo_change_mtu = ip6_tnl_change_mtu,
  	.ndo_get_stats64 = dev_get_tstats64,
  	.ndo_get_iflink = ip6_tnl_get_iflink,
@@ -210,7 +211,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  #include <net/udp.h>
  #include <net/icmp.h>
  #include <net/ip_tunnels.h>
-@@ -1391,6 +1394,86 @@
+@@ -1391,6 +1394,87 @@
  	}
  }
  
@@ -246,6 +247,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 +
 +	outdev = rt->dst.dev;
 +	if (!outdev || outdev == ctx->dev || (outdev->flags & IFF_LOOPBACK) ||
++	    !net_eq(dev_net(outdev), dev_net(ctx->dev)) ||
 +	    dst_xfrm(&rt->dst)) {
 +		ip_rt_put(rt);
 +		return -EOPNOTSUPP;
@@ -297,7 +299,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  static const struct net_device_ops ipip6_netdev_ops = {
  	.ndo_init	= ipip6_tunnel_init,
  	.ndo_uninit	= ipip6_tunnel_uninit,
-@@ -1398,6 +1481,7 @@
+@@ -1398,6 +1482,7 @@
  	.ndo_siocdevprivate = ipip6_tunnel_siocdevprivate,
  	.ndo_get_iflink = ip_tunnel_get_iflink,
  	.ndo_tunnel_ctl = ipip6_tunnel_ctl,

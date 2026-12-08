@@ -22,17 +22,18 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 ---
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -375,7 +375,8 @@ void flow_offload_refresh(struct nf_flow
+@@ -375,7 +375,9 @@ void flow_offload_refresh(struct nf_flow
  		return;
  
  	if (likely(!nf_flowtable_hw_offload(flow_table)) ||
 -	    test_bit(NF_FLOW_CLOSING, &flow->flags))
 +	    test_bit(NF_FLOW_CLOSING, &flow->flags) ||
-+	    test_bit(NF_FLOW_HW_DYING, &flow->flags))
++	    test_bit(NF_FLOW_HW_DYING, &flow->flags) ||
++	    test_bit(NF_FLOW_TEARDOWN, &flow->flags))
  		return;
  
  	nf_flow_offload_add(flow_table, flow);
-@@ -608,7 +609,8 @@ static void nf_flow_offload_gc_step(stru
+@@ -608,7 +610,8 @@ static void nf_flow_offload_gc_step(stru
  {
  	bool teardown;
  
@@ -42,7 +43,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  		return;
  
  	teardown = test_bit(NF_FLOW_TEARDOWN, &flow->flags);
-@@ -628,16 +630,24 @@ static void nf_flow_offload_gc_step(stru
+@@ -628,16 +631,24 @@ static void nf_flow_offload_gc_step(stru
  		if (test_bit(NF_FLOW_HW, &flow->flags)) {
  			if (!test_bit(NF_FLOW_HW_DYING, &flow->flags))
  				nf_flow_offload_del(flow_table, flow);
@@ -85,12 +86,14 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  
  	kfree(offload);
  }
-@@ -1229,9 +1232,15 @@ nf_flow_offload_work_alloc(struct nf_flo
+@@ -1229,9 +1232,17 @@ nf_flow_offload_work_alloc(struct nf_flo
  	if (test_and_set_bit(NF_FLOW_PENDING, &flow->flags))
  		return NULL;
  
 +	/* Recheck after acquiring ownership: hardware deletion is terminal. */
-+	if (test_bit(NF_FLOW_HW_DYING, &flow->flags)) {
++	if (test_bit(NF_FLOW_HW_DYING, &flow->flags) ||
++	    (cmd != FLOW_CLS_DESTROY &&
++	     test_bit(NF_FLOW_TEARDOWN, &flow->flags))) {
 +		clear_bit_unlock(NF_FLOW_PENDING, &flow->flags);
 +		return NULL;
 +	}
