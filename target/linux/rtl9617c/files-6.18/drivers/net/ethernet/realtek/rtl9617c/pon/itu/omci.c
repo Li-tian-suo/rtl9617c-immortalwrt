@@ -35,7 +35,10 @@ static int rtl_omci_session_key(void *context,
 		for (i = 0; i < 16; i++) msk[i] = supplied_msk[i];
 	else
 		ret = cmac(context, root, registration, 36, msk);
-	if (ret) return ret;
+	if (ret) {
+		memzero_explicit(msk, sizeof(msk));
+		return ret;
+	}
 	for (i = 0; i < 8; i++) { message[i] = serial[i]; message[i + 8] = tag[i]; }
 	for (i = 0; i < 8; i++) message[i + 16] = "SessionK"[i];
 	ret = cmac(context, msk, message, 24, result);
@@ -303,7 +306,8 @@ void rtl_pon_dying_gasp_prepare(struct rtl9617c_pon *pon)
 	int ret;
 
 	lockdep_assert_held(&pon->lock);
-	if (!pon->dying_gasp_registered || !netif_running(pon->omci_device) ||
+	if (!pon->dying_gasp_registered || !pon->omci_device ||
+	    !netif_running(pon->omci_device) ||
 	    !pon->xgpon_omcc_ready || !pon->xgpon_key_ready ||
 	    (readl(pon->mac + RTL_XGTC_4D30) & 7) != 3)
 		return;

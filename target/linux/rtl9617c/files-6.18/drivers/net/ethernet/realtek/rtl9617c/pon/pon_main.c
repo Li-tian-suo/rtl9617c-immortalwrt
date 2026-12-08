@@ -457,19 +457,22 @@ static int rtl9617c_pon_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_mpcp;
 	ret = rtl_pon_omci_init(pon);
-	if (ret) {
-		rtl_pon_oam_remove(pon);
-		goto err_mpcp;
-	}
+	if (ret)
+		goto err_oam;
 	ret = rtl_pon_dying_gasp_init(pon, pdev);
-	if (ret) {
-		rtl_pon_oam_remove(pon);
-		rtl_pon_omci_remove(pon);
-		goto err_mpcp;
-	}
+	if (ret)
+		goto err_oam;
 	pon_debug_init(pon);
 	rtl_pon_mib_init(pon);
 	return 0;
+err_oam:
+	writel(0, pon->top_irq + 4);
+	writel(0, pon->optical_irq + 4);
+	synchronize_irq(pon->mpcp_irq);
+	rtl_pon_oam_remove(pon);
+	if (pon->omci_device)
+		rtl_pon_omci_remove(pon);
+	return ret;
 err_mpcp:
 	writel(0, pon->top_irq + 4);
 	writel(0, pon->optical_irq + 4);
