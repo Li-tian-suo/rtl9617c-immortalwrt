@@ -3569,7 +3569,11 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
 	}
 	ret = rtl_fe_prepare(fe);
 	if (ret) {
-		rtl_fe_restore(fe);
+		int restore_ret = rtl_fe_restore(fe);
+
+		if (restore_ret)
+			dev_err(fe->dev, "FE prepare failed: %d, restore failed: %d\n",
+				ret, restore_ret);
 		return ret;
 	}
 
