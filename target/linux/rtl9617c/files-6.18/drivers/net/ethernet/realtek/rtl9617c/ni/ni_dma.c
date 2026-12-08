@@ -808,8 +808,13 @@ int rtl_ni_dma_start(struct rtl_ni_dma *dma)
 
 	for (i = 0; i < dma->num_rings; i++) {
 		ret = rtl_ni_dma_ring_start(dma, &dma->rings[i]);
-		if (ret)
+		if (ret) {
+			/* Global DMA is still disabled; undo partial VP setup. */
+			while (i)
+				writel(0, rtl_ni_dma_vp(dma, &dma->rings[--i]) +
+				       DMA_VP_ENABLE);
 			return ret;
+		}
 		ss_mask |= BIT(dma->rings[i].vp);
 	}
 
@@ -1100,9 +1105,11 @@ int rtl_ni_dma_prepare_skb(struct sk_buff *skb,
 	}
 
 	len = frame->raw_payload ? skb->len : max(skb->len, DMA_MIN_FRAME);
-	len += prefix;
-	if (len > max_len)
+	if (prefix && !frame->prefix)
+		return -EINVAL;
+	if (len > max_len || prefix > max_len - len)
 		return -EMSGSIZE;
+	len += prefix;
 	if (!use_sg && len + RTL_NI_DMA_HDR_LEN > RTL_NI_DMA_BUF_SIZE)
 		return -EMSGSIZE;
 
@@ -1218,7 +1225,9 @@ int rtl_ni_dma_ring_xmit(struct rtl_ni_dma *dma, struct rtl_ni_dma_ring *ring,
 	memset(buf, 0, RTL_NI_DMA_HDR_LEN);
 	if (prefix)
 		memcpy(buf + RTL_NI_DMA_HDR_LEN, frame->prefix, prefix);
-	skb_copy_bits(skb, 0, buf + RTL_NI_DMA_HDR_LEN + prefix, skb->len);
+	ret = skb_copy_bits(skb, 0, buf + RTL_NI_DMA_HDR_LEN + prefix, skb->len);
+	if (ret)
+		return ret;
 	if (unlikely(len > prefix + skb->len))
 		memset(buf + RTL_NI_DMA_HDR_LEN + prefix + skb->len, 0,
 		       len - prefix - skb->len);

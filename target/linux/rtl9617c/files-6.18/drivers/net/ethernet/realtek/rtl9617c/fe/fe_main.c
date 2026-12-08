@@ -4433,10 +4433,11 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 	mutex_lock(&fe->lock);
 	rtl_fe_disable_locked(fe);
 	mutex_unlock(&fe->lock);
+	/* No retry or accounting work may access the managers after exit. */
+	disable_delayed_work_sync(&fe->cleanup_work);
+	disable_delayed_work_sync(&fe->acct_work);
 	rtl_fe_cls_exit(fe);
 	rtl_fe_napt6_exit(fe);
-	cancel_delayed_work_sync(&fe->cleanup_work);
-	cancel_delayed_work_sync(&fe->acct_work);
 	if (fe->mirror_enabled) {
 		mutex_lock(&fe->lock);
 		fe->mirror_enabled = false;
