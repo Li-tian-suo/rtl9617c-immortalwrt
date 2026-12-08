@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-142；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-144；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -301,3 +301,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-141（P0，CODE_CHANGED）：fe/fe_main.c rtl_fe_destroy 在异常遗留流表路径直接 kfree(flow)，但 flow->hashed 可能仍在 cookies rhashtable，且 FLOW_CLS_DESTROY/STATS 有 RCU lookup。改为先解除 hash 链接，再沿用正常 rtl_fe_delete 的 kfree_rcu；保留已有 rhashtable_destroy 与 rcu_barrier。提交 02a20e2，parent b49422b。仅修复残留流对象的回收顺序，不代表外部 TC callback 或 DMA 生命周期全部安全；待编译与异常删除/卸载验证，可 revert。
 - WFO：rtl9617c-wifi.c 的 rtl_wifi_stop 只注销 netdevice notifier、拆除逻辑端点，并未调用 radio_detach；不能将其当作 PE 停止确认。ni_qm.c 的 radio_stop_locked 停止 scheduler，未 pool_ready 时关 EQ，然后固定等待；radio_detach 在 pool_ready 为真时保留 QM pool，但 NI radio detach 仍释放 uplink coherent ring。完整 PE 上层调用方未定位（GitHub 默认分支代码搜索无结果），硬件 drain/idle 契约仍 BLOCKED，不更改寄存器或释放接口。
 - FE restore/retry P0 与 WFO DMA 静止 P0 均未关闭。下一步继续按证据核对 PE 调用方或记录阻塞后转入 PON/I2C 历史回归，下一编号 DRV-142。未编译、未刷机、不合并 master。
+
+### 2026-12-08 R10 第四批：I2C 恢复与 PON/OMCI 退出核对
+
+- DRV-142（P2，CODE_CHANGED）：i2c-taurus.c 的 NACK 后 STOP 超时分支忽略 i2c_recover_bus 返回值，而普通传输超时分支已有错误日志。补齐日志，保留原始 NACK 返回和现有重新初始化策略。提交 85230ba，parent 5fe3b57；仅诊断改进，不等于总线恢复成功。
+- DRV-143（P1，CODE_CHANGED）：GPIO 总线恢复生成 STOP 时先释放 SCL、再释放 SDA，原先只在九次脉冲结束时检查 SCL，没有检查生成 STOP 时 SCL 是否实际为高。增加该时点读回，低电平返回 EBUSY，读失败传递负 errno，统一释放 GPIO 并恢复 pinctrl。提交 996f178，parent 85230ba；不修改寄存器或 GPIO 电气配置。待实机验证 clock stretching、GPIO 极性及 STOP，不能宣称已解决控制器 STOP/BUSY 硬件语义。
+- PON/OMCI 已核对 pon_main.c probe error、shutdown/remove，mpcp.c 初始化/停止，omci_channel.c 收发长度与移除路径，omci.c MIC/dying gasp 停止：现有 IRQ mask/synchronize 和工作取消措施保留；尚未完整证明 NI 收包回调与 OMCI/OAM 销毁的同步，继续检查回调注册/注销链。TYFZA1 O4→O5 发光故障仍未解决。I2C FSM 拒绝零长/不支持 flags、十位读重复 START、超时清 msg、remove 先删 adapter 再释放 IRQ/clock 的保护保留。
+- 两个新提交均待编译/实机，可分别 revert。R10 继续 PON RX 生命周期，再 QoS/Crypto 等回归。下一编号 DRV-144；未编译、未刷机、不合并 master。
