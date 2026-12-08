@@ -481,8 +481,12 @@ static int taurus_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
 				ret = readl_poll_timeout(drv_data->reg_base + TAURUS_BIW_ACK,
 						 ack, !(ack & TAURUS_BIW_ACK_BUSY), 10, 100000);
 				if (ret) {
-					if (adap->bus_recovery_info)
-						i2c_recover_bus(adap);
+					if (adap->bus_recovery_info) {
+						ret = i2c_recover_bus(adap);
+						if (ret)
+							dev_warn(&adap->dev,
+								 "bus recovery failed: %d\n", ret);
+					}
 					taurus_i2c_hw_init(drv_data);
 				}
 			}
