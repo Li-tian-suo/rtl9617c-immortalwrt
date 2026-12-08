@@ -88,7 +88,7 @@
 | R03 | P0（部分完成） | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
 | R04 | P0（已修改，待验证） | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
 | R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
-| R06 | P1 | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
+| R06 | P1（已修改，待验证） | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
 | R07 | P1 | crypto/realtek/rtk-taurus-crypto.c | DMA 超时清理、workqueue 与 remove、key wipe、PE 共享资源所有权；确定性缺陷才修复。 |
 | R08 | P1 | TRNG / watchdog / USB3 / SerDes | TRNG 多实例与 COW/读同步；WDT suspend 与 watchdog core ping/clock 状态、nowayout；USB3 power 引用及 reset 状态兼容；设备树解析和边界。 |
 | R09 | P1 | MIB / NPTv6 / bridge | clear-on-read 采样错误补偿、prefix refs/重载失败、FDB 老化/锁/设备退出。 |
@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-115；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-119；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -181,3 +181,18 @@ R03 静态复核：EPON mpcp_enabled guard 不覆盖 ITU 光事件分支；XG-PO
 R04：已对照 Linux v6.18 I2C UAPI 能力位，检查 10-bit 重复 START 和最后一字节 NACK，普通读写路径保持。不能仅凭静态检查认定 STOP/ACK_BUSY、DONE 清除语义与实际 Taurus 控制器一致；如有硬件文档应优先确认。所有使用 I2C 的机型均需测试，尤其 BOSA EEPROM 正常读取和异常总线释放（只读测试）。回退可 revert 41606ab，先检查后续依赖。不改 I2C 频率、校准参数，不编译。
 
 下一步 R06：QoS TBF 部分配置失败后的回滚，随后 R07 Crypto、R08 基础驱动；R05 实际 patch apply 留第二轮。下一确认编号 DRV-115。
+
+### 2026-12-08 R06：QoS TBF 事务回滚
+
+代码提交 [`9562f29`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/9562f290d8d382fb16f40543806232d498564526)；parent `2b3c81d502f33016338dc1bb36731f0bc6fea515`。
+
+| ID | 优先级 | 文件 / 根因及变更 | 验证与风险 |
+|---|---|---|---|
+| DRV-115 | P1 | ni/ni_qos.c: qos_setup_tbf REPLACE 原先 L2 成功而 L3 失败时，仅在无旧 handle 时尝试关闭 L2，未恢复旧配置。写前在 qos_lock 下读取两侧原始行，失败时按 L3→L2 顺序尝试恢复。 | CODE_CHANGED；未验证实际硬件间接访问和 TBC 动态字段恢复行为。 |
+| DRV-116 | P1 | DESTROY 原先可能只关闭一侧，虽保留软件 handle 但两条硬件路径不一致。统一使用事务回滚流程，成功后才清除 handle。 | CODE_CHANGED；需测试普通与 DeepQ 数据路径。 |
+| DRV-117 | P1 | 间接访问超时无法判定写入是否生效，保留受影响行的 pending 标记和原始快照，下一次 TBF 操作先尝试恢复，不覆盖待恢复快照；失败日志及 debugfs rollback_pending。 | CODE_CHANGED；恢复仅在本次或后续 TBF 操作尝试，没有新增后台重试；若硬件持续忙，仍需排障。共享全局 shaper enable/IPG 配置不回滚，避免影响其他端口。 |
+| DRV-118 | P1 | TBF 速率先除 125 换算 kbps，拒绝小于 1 或超过 65535999 的值，避免原有静默钳位。 | CODE_CHANGED；非整数 kbps 仍采用原有向下取整。 |
+
+R06：核对 Linux v6.18 的 tc_tbf_qopt_offload_replace_params 及 flow_action_entry.police 字段。TBF max_size 并非独立的 token bucket burst 参数；当前 offload API 没有直接提供原始 burst，暂保留已有 max_size 映射，不宣称精确模拟软件 TBF。Policer MTU/overhead 和 peakrate 的完整硬件语义仍缺资料，保留 R10/实机验证项；未擅自调整硬件固定 IPG 或 policer 类型。全局 qos_st 单实例假设需 R08/R10 结合 probe/remove 生命周期复核。涉及启用 TBF 的各机型，特别 LAN DeepQ 路径。回退可 revert 9562f29，先检查后续依赖。尚未编译、未运行故障注入测试。
+
+下一步 R07 Crypto DMA 超时/队列及 remove 生命周期；再 R08 基础驱动。下一确认编号 DRV-119。不编译、不刷机、不合并 master。
