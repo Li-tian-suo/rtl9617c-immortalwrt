@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-135；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-136；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -264,3 +264,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - MIB：rtl_ni_mib_update 在已知 clear-on-read 模式仍进行 pre/raw/post 多次读取，失败时可能丢失已消费计数；需统一采样及累计策略，并确认实际硬件清零语义，暂不改计数映射。
 - Bridge：660 补丁的 FDB refresh 有 RTNL assertion、RCU 保护及 dst 校验；尚未验证全部调用点和 FDB 老化竞争，不能标记完成。
 - NPTv6 reload 失败后的硬件状态、debugfs 与 teardown 生命周期仍待复查。R09 部分完成，下一编号 DRV-135；继续 R09 后再 R10/R11。未编译、不刷机、不合并 master。
+
+### 2026-12-08 R09：FE/NAPT6 退出竞态
+
+- DRV-135（P0，CODE_CHANGED）：rtl_fe_destroy 原先在停止 bridge、disable FE、停止 cleanup/acct work 后才调用 rtl_fe_napt6_exit 取消全局参数入口；期间 module parameter setter 仍可执行 reload 并重新启用 FE。将全局指针注销拆为 rtl_fe_napt6_unpublish，destroy 入口在取得 fe->lock 前调用，使用既有 reg_lock 等待正在执行的 reload，后续 exit 重复注销安全。保持 reg_lock → fe->lock 顺序；不改变硬件寄存器配置。代码提交 d5799e2（helper）、d2f2d3e（声明）、89d2029（调用），三者必须一起保留，回退按逆序。基线 8c48242。影响所有 FE profile；待编译、并发参数修改/卸载测试。
+- NAPT6 reload：enable_locked 失败可能使 FE 保持 disabled，setter 恢复参数值并不等于恢复硬件；目前保留失败后禁用策略，不能在未确认 restore 成功时强行重新开启。destroy 忽略 disable/restore 错误后的 DMA 静止保证留 R10 P0。
+- Bridge：已读 fe_bridge.c 的 FDB refresh 两个调用点，均在 worker 的 RTNL 区间，过期删除使用 cookie+gen 匹配；未发现这两个调用点缺 RTNL。FDB 更新与 MAC 漂移竞争尚待实机验证。debugfs 使用正常 debugfs_create_file，destroy 先 remove_recursive 再释放 manager；未发现该入口的确定性 UAF。
+- MIB clear-on-read 采样语义仍缺硬件证据，暂不猜测修改。R09 剩余重点为 MIB 与 FE 失败恢复；下一编号 DRV-136，随后 R10/R11。不编译、不刷机、不合并 master。
