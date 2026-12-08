@@ -212,6 +212,7 @@ struct rtk_crypto_dev {
 	struct mutex hw_lock;	/* serializes clock scaling, KAT, bench & PE handover */
 	bool pe_owned;
 	bool ready;
+	bool stopping;
 	bool last_kat_ok;
 	u32 last_kat_us;
 
@@ -1217,16 +1218,28 @@ static int rtk_enqueue_req(struct rtk_crypto_dev *rdev,
 	int err;
 
 	spin_lock_irqsave(&rdev->q_lock, flags);
-	err = crypto_enqueue_request(&rdev->queue, areq);
+	if (rdev->stopping) {
+		err = -ESHUTDOWN;
+	} else {
+		err = crypto_enqueue_request(&rdev->queue, areq);
+		if (err != -ENOSPC)
+			queue_work(rdev->wq, &rdev->work);
+	}
 	spin_unlock_irqrestore(&rdev->q_lock, flags);
 
-	if (err == -ENOSPC) {
+	if (err == -ENOSPC || err == -ESHUTDOWN)
 		atomic_dec(&rdev->inflight);
-		return err;
-	}
-
-	queue_work(rdev->wq, &rdev->work);
 	return err;
+}
+
+static void rtk_crypto_stop_queue(struct rtk_crypto_dev *rdev)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&rdev->q_lock, flags);
+	rdev->stopping = true;
+	WRITE_ONCE(rdev->ready, false);
+	spin_unlock_irqrestore(&rdev->q_lock, flags);
 }
 
 static int rtk_cbc_setkey(struct crypto_skcipher *tfm, const u8 *key,
@@ -1572,15 +1585,15 @@ int rtk_crypto_pe_acquire(u32 *rev_out, unsigned long *clk_hz_out)
 		return -ENODEV;
 	}
 
-	/* Route new ARM requests to fallback before draining the workqueue */
 	if (READ_ONCE(rdev->pe_owned)) {
 		mutex_unlock(&rtk_crypto_global_lock);
 		return -EBUSY;
 	}
-	WRITE_ONCE(rdev->pe_owned, true);
-	flush_work(&rdev->work);
-
+	/* Finish the current ARM operation before changing IRQ ownership.
+	 * Queued requests observe pe_owned under hw_lock and use fallback.
+	 */
 	mutex_lock(&rdev->hw_lock);
+	WRITE_ONCE(rdev->pe_owned, true);
 	if (rdev->irq > 0)
 		disable_irq(rdev->irq);
 	rtk_hw_init_mode(rdev, false);	/* PROTECT BIT(4)=1, IRQ_CTRL=0xffff */
@@ -1589,10 +1602,9 @@ int rtk_crypto_pe_acquire(u32 *rev_out, unsigned long *clk_hz_out)
 	if (clk_hz_out)
 		*clk_hz_out = rdev->clk ? clk_get_rate(rdev->clk) : 100000000UL;
 	mutex_unlock(&rdev->hw_lock);
-	mutex_unlock(&rtk_crypto_global_lock);
-
 	dev_info(rdev->dev,
 		 "exclusive ownership handed to PE (ARM crypto routed to fallback)\n");
+	mutex_unlock(&rtk_crypto_global_lock);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(rtk_crypto_pe_acquire);
@@ -1614,9 +1626,8 @@ void rtk_crypto_pe_release(void)
 	if (rdev->irq > 0)
 		enable_irq(rdev->irq);
 	mutex_unlock(&rdev->hw_lock);
-	mutex_unlock(&rtk_crypto_global_lock);
-
 	dev_info(rdev->dev, "exclusive ownership returned from PE to ARM\n");
+	mutex_unlock(&rtk_crypto_global_lock);
 }
 EXPORT_SYMBOL_GPL(rtk_crypto_pe_release);
 
@@ -2295,10 +2306,13 @@ static int rtk_crypto_probe(struct platform_device *pdev)
 	return 0;
 
 err_gcm:
+	rtk_crypto_stop_queue(rdev);
 	crypto_unregister_aead(&rdev->aead[0].alg);
 err_sk:
+	rtk_crypto_stop_queue(rdev);
 	crypto_unregister_skcipher(&rdev->skcipher.alg);
 err_wq:
+	rtk_crypto_stop_queue(rdev);
 	destroy_workqueue(rdev->wq);
 err_irq:
 	writel(RTK_IRQ_MASK_ALL, rdev->base + RTK_REG_IRQ_CTRL);
@@ -2315,6 +2329,7 @@ static void rtk_crypto_remove(struct platform_device *pdev)
 	int i;
 
 	debugfs_remove(rdev->debugfs);
+	rtk_crypto_stop_queue(rdev);
 
 	mutex_lock(&rtk_crypto_global_lock);
 	if (rtk_crypto_gdev == rdev)
@@ -2369,6 +2384,8 @@ static struct platform_driver rtk_crypto_driver = {
 	.driver = {
 		.name = RTK_CRYPTO_DRV_NAME,
 		.of_match_table = rtk_crypto_of_match,
+		/* Existing crypto transforms retain driver-private contexts. */
+		.suppress_bind_attrs = true,
 	},
 };
 module_platform_driver(rtk_crypto_driver);

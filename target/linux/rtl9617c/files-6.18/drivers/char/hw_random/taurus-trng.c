@@ -57,6 +57,7 @@ union taurus_rng_ctrl_bits {
 
 struct taurus_trng_ctrl {
 	struct device *dev;
+	struct hwrng rng;
 	void __iomem *reg;
 	int irq;
 	raw_spinlock_t lock;
@@ -67,51 +68,52 @@ struct taurus_trng_ctrl {
 	atomic_t in_reset;
 };
 
-static int taurus_trng_wait_ready(struct hwrng *rng, bool wait)
+/* Poll outside the IRQ lock, then recheck readiness and consume one word
+ * while excluding reset register updates and other readers.
+ */
+static int taurus_trng_read_word(struct taurus_trng_ctrl *trng, u32 *word,
+				 bool wait)
 {
-	struct taurus_trng_ctrl *trng = (struct taurus_trng_ctrl *)rng->priv;
-	int ready;
+	unsigned long flags;
+	u32 ready;
+	int ret;
 
-	ready = TAURUS_OUT_READY & readl(trng->reg + TAURUS_RNG_RETURN0);
-	if (!ready && wait) {
-		readl_poll_timeout_atomic(trng->reg + TAURUS_RNG_RETURN0, ready,
-					  ready & TAURUS_OUT_READY, 3, 1500);
-		ready &= TAURUS_OUT_READY;
+	if (wait) {
+		ret = readl_poll_timeout_atomic(trng->reg + TAURUS_RNG_RETURN0,
+						ready, ready & TAURUS_OUT_READY,
+						3, 1500);
+		if (ret)
+			return ret;
 	}
-
-	return ready;
+	raw_spin_lock_irqsave(&trng->lock, flags);
+	if (atomic_read(&trng->in_reset) ||
+	    !(readl(trng->reg + TAURUS_RNG_RETURN0) & TAURUS_OUT_READY)) {
+		ret = -EAGAIN;
+	} else {
+		*word = readl(trng->reg + TAURUS_RNG_RESULTR);
+		ret = 0;
+	}
+	raw_spin_unlock_irqrestore(&trng->lock, flags);
+	return ret;
 }
 
 static int taurus_trng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
 {
-	struct taurus_trng_ctrl *trng = (struct taurus_trng_ctrl *)rng->priv;
-	int retval = 0;
+	struct taurus_trng_ctrl *trng = container_of(rng, struct taurus_trng_ctrl, rng);
+	int retval = 0, ret = 0;
+	u32 word;
 
-	while (atomic_read(&trng->in_reset) != 0) {
-		if (!wait)
-			return 0;
-		cpu_relax();
-	}
-
-	while (max >= sizeof(u32)) {
-		if (!taurus_trng_wait_ready(rng, wait))
+	while (max >= sizeof(word)) {
+		ret = taurus_trng_read_word(trng, &word, wait);
+		if (ret)
 			break;
-
-		*(u32 *)buf = readl(trng->reg + TAURUS_RNG_RESULTR);
-
-		retval += sizeof(u32);
-		buf += sizeof(u32);
-		max -= sizeof(u32);
+		memcpy(buf, &word, sizeof(word));
+		retval += sizeof(word);
+		buf += sizeof(word);
+		max -= sizeof(word);
 	}
-
-	return retval || !wait ? retval : -EIO;
+	return retval || !wait ? retval : ret;
 }
-
-static struct hwrng taurus_trng_hwrng = {
-	.name = "taurus-trng",
-	.read = taurus_trng_read,
-	.quality = 1000,
-};
 
 static void taurus_trng_reset_assert(struct taurus_trng_ctrl *t, int mode)
 {
@@ -285,26 +287,7 @@ static DEVICE_ATTR_RW(mode);
 
 static int taurus_trng_data_get(struct taurus_trng_ctrl *trng, u32 *data)
 {
-	int i = 0;
-
-	while (i < TAURUS_MAX_POLL_CNT) {
-		if (TAURUS_OUT_READY & readl(trng->reg + TAURUS_RNG_RETURN0))
-			break;
-		cpu_relax();
-		cond_resched();
-		i++;
-	}
-
-	if (i >= TAURUS_MAX_POLL_CNT) {
-		dev_err(trng->dev, "Thor RNG polling reaches limit (%d)",
-			TAURUS_MAX_POLL_CNT);
-		return -EBUSY;
-	}
-
-	*data = readl(trng->reg + TAURUS_RNG_RESULTR);
-
-
-	return 0;
+	return taurus_trng_read_word(trng, data, true);
 }
 
 static ssize_t data_show(struct device *dev, struct device_attribute *attr,
@@ -387,8 +370,10 @@ static int taurus_trng_probe(struct platform_device *pdev)
 		goto err_irq;
 	}
 
-	taurus_trng_hwrng.priv = (unsigned long)trng;
-	ret = hwrng_register(&taurus_trng_hwrng);
+	trng->rng.name = dev_name(dev);
+	trng->rng.read = taurus_trng_read;
+	trng->rng.quality = 1000;
+	ret = hwrng_register(&trng->rng);
 	if (ret) {
 		dev_err(dev, "hwrng registration failed\n");
 		sysfs_remove_group(&dev->kobj, &taurus_trng_attr_group);
@@ -411,7 +396,7 @@ static void taurus_trng_remove(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct taurus_trng_ctrl *trng = dev_get_drvdata(dev);
 
-	hwrng_unregister(&taurus_trng_hwrng);
+	hwrng_unregister(&trng->rng);
 	sysfs_remove_group(&dev->kobj, &taurus_trng_attr_group);
 	writel(0, trng->reg + TAURUS_RNG_INT_EN);
 	devm_free_irq(dev, trng->irq, trng);
