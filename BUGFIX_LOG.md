@@ -86,7 +86,7 @@
 | R01 | P0（部分完成） | fe/fe_tunnel.c | 首次 control_write 失败是否走 quarantine；失败释放是否保留 owner/bitmap；retiring、FE 锁、session 数组边界；确认无提前重用。 |
 | R02 | P0（部分完成） | ni/ni_wifi.c、rtl9617c-wifi.c、ni_dma.c、ni_qm.c | detach/flush/drain 超时与 DMA free 顺序；DMA/QM 部分启动回滚；RCU、SKB 扩展及引用；不能在硬件仍访问时释放。 |
 | R03 | P0（部分完成） | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
-| R04 | P0 | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
+| R04 | P0（已修改，待验证） | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
 | R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
 | R06 | P1 | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
 | R07 | P1 | crypto/realtek/rtk-taurus-crypto.c | DMA 超时清理、workqueue 与 remove、key wipe、PE 共享资源所有权；确定性缺陷才修复。 |
@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-108；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-115；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -165,3 +165,19 @@ R02：ID 复用及新流表准入已修改。Radio VP stop 的硬件排空超时
 R03 静态复核：EPON mpcp_enabled guard 不覆盖 ITU 光事件分支；XG-PON optical handler 自身检查 xgpon_enabled；health/recovery worker 持 control_lock 与 pon->lock，stop 使用非同步 cancel 避免在 control_lock 下等待同锁 worker。未证明所有调度竞态均消除，留 R10 回归。O5 恢复仍是状态采样检查而非连续硬件监测。TYFZA1 TX fault/O4→O5 根因仍 BLOCKED，需实机对照；不改校准或发射参数。上述代码适用相关 PON 机型，尚未编译及刷机。可 revert 0886f9d，先核对后续依赖。
 
 下一步：R04 I²C 状态机与错误退出；下一确认 Bug 编号 DRV-108。仍不编译、不刷机、不合并 master。
+
+### 2026-12-08 R04：I2C 状态机、IRQ 与错误退出
+
+代码提交 [`41606ab`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/41606ab530ebd3b67dae8e9af9e33947123f823d)；parent `6364ac9fad726e993e1653fb2395dd4badba026c`。
+
+| ID | 优先级 | 文件 / 根因及变更 | 验证与风险 |
+|---|---|---|---|
+| DRV-108/110 | P0 | i2c-taurus.c: hw_init 不再提前开启 IE0；execute_msg 在设置 active 后启用；IRQ 仅在 block 为真时重新开启，避免超时/空闲后重新开中断。 | CODE_CHANGED；待 probe、超时及 remove 回归。 |
+| DRV-109 | P0 | taurus_i2c_intr 原来 DONE 缺失仍推进 FSM；改为不推进并等待正常完成或超时。 | CODE_CHANGED；DONE/INT0 硬件时序需验证。 |
+| DRV-111/112 | P1 | xfer 全消息预检查只接受 RD/TEN/DMA_SAFE，地址不超过对应 7/10-bit 范围；移除未广告且不完整的 NOSTART 处理入口。 | CODE_CHANGED；正常组合读写保留，特殊 NOSTART/STOP/RECV_LEN 等明确拒绝；兼容性风险需验证。 |
+| DRV-113 | P0 | NACK 时若 ACK_BUSY 仍置位，尝试 STOP 并轮询总线空闲，超时沿既有 GPIO recovery/hw_init 恢复；仲裁失败不主动驱动 STOP。 | CODE_CHANGED；独立 STOP 命令及 BUSY 位语义尚未实机确认，必须列入 R10 回归和硬件验证。 |
+| DRV-114 | P1 | block 的异步等待读使用 READ_ONCE，发布和完成写使用 WRITE_ONCE。 | CODE_CHANGED；未声称消除全部 IRQ/timeout 竞争。 |
+
+R04：已对照 Linux v6.18 I2C UAPI 能力位，检查 10-bit 重复 START 和最后一字节 NACK，普通读写路径保持。不能仅凭静态检查认定 STOP/ACK_BUSY、DONE 清除语义与实际 Taurus 控制器一致；如有硬件文档应优先确认。所有使用 I2C 的机型均需测试，尤其 BOSA EEPROM 正常读取和异常总线释放（只读测试）。回退可 revert 41606ab，先检查后续依赖。不改 I2C 频率、校准参数，不编译。
+
+下一步 R06：QoS TBF 部分配置失败后的回滚，随后 R07 Crypto、R08 基础驱动；R05 实际 patch apply 留第二轮。下一确认编号 DRV-115。
