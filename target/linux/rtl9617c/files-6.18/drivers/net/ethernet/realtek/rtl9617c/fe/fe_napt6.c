@@ -669,16 +669,22 @@ int rtl_fe_napt6_init(struct rtl_fe *fe)
 	return 0;
 }
 
+/* Serialize with any parameter-triggered reload before teardown. */
+void rtl_fe_napt6_unpublish(struct rtl_fe *fe)
+{
+	mutex_lock(&rtl_fe_napt6_reg_lock);
+	if (rtl_fe_napt6_fe == fe)
+		rtl_fe_napt6_fe = NULL;
+	mutex_unlock(&rtl_fe_napt6_reg_lock);
+}
+
 void rtl_fe_napt6_exit(struct rtl_fe *fe)
 {
 	struct rtl_fe_napt6 *n;
 
 	if (!fe || !fe->napt6)
 		return;
-	mutex_lock(&rtl_fe_napt6_reg_lock);
-	if (rtl_fe_napt6_fe == fe)
-		rtl_fe_napt6_fe = NULL;
-	mutex_unlock(&rtl_fe_napt6_reg_lock);
+	rtl_fe_napt6_unpublish(fe);
 	n = fe->napt6;
 	fe->napt6 = NULL;
 	mutex_destroy(&n->lock);
