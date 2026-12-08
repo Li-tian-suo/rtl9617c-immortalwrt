@@ -1,3 +1,27 @@
+Subject: [PATCH] rtl9617c ethernet phy
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+700-net-mdio-realtek-taurus.patch
+From: crysister <37686966+crysister@users.noreply.github.com>
+Subject: [PATCH] net: mdio: add Realtek Taurus MDIO bus controller driver
+
+Hook the Taurus MDIO bus controller driver, provided via files-6.18,
+into the mdio subsystem.
+
+Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+
+710-phy-realtek-taurus-serdes.patch
+From: crysister <37686966+crysister@users.noreply.github.com>
+Subject: [PATCH] phy: realtek: add Taurus Ethernet SerDes PHY driver
+
+Hook the Taurus Ethernet SerDes PHY driver, provided via files-6.18,
+into the realtek PHY subsystem.
+
+Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+
+720-net-phy-realtek-hisgmii.patch
 From: crysister <37686966+crysister@users.noreply.github.com>
 Subject: [PATCH] net: phy: realtek: add RTL8221B HiSGMII mode support
 
@@ -7,6 +31,73 @@ the PHY patch from firmware when the PHY node carries the
 
 Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
 
+722-net-phy-realtek-rtl9617c-gphy.patch
+From: crysister <37686966+crysister@users.noreply.github.com>
+Subject: [PATCH] net: phy: add Realtek RTL9617C internal GPHY driver
+
+Hook the RTL9617C internal quad Gigabit PHY driver, provided via
+files-6.18, into the phy subsystem.
+
+Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+
+diff --git a/drivers/net/mdio/Kconfig b/drivers/net/mdio/Kconfig
+@@ -170,6 +170,16 @@
+ 	  This driver supports the MDIO interface found in the Realtek
+ 	  RTL9300 family of Ethernet switches with integrated SoC.
+ 
++config MDIO_REALTEK_TAURUS
++	tristate "Realtek Taurus MDIO interface"
++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
++	depends on HAS_IOMEM
++	help
++	  This driver supports the MDIO interface found in Realtek Taurus
++	  SoCs. External PHYs are accessed with Clause 22 and Clause 45
++	  frames on the MDIO pins, while the integrated Gigabit Ethernet PHYs
++	  are accessed through their memory mapped register window.
++
+ config MDIO_REGMAP
+ 	tristate
+ 	help
+diff --git a/drivers/net/mdio/Makefile b/drivers/net/mdio/Makefile
+@@ -21,6 +21,7 @@
+ obj-$(CONFIG_MDIO_MVUSB)		+= mdio-mvusb.o
+ obj-$(CONFIG_MDIO_OCTEON)		+= mdio-octeon.o
+ obj-$(CONFIG_MDIO_REALTEK_RTL9300)	+= mdio-realtek-rtl9300.o
++obj-$(CONFIG_MDIO_REALTEK_TAURUS)	+= mdio-realtek-taurus.o
+ obj-$(CONFIG_MDIO_REGMAP)		+= mdio-regmap.o
+ obj-$(CONFIG_MDIO_SUN4I)		+= mdio-sun4i.o
+ obj-$(CONFIG_MDIO_THUNDER)		+= mdio-thunder.o
+diff --git a/drivers/phy/realtek/Kconfig b/drivers/phy/realtek/Kconfig
+@@ -29,4 +29,22 @@
+ 	  DWC3 USB IP. This driver will do the PHY initialization
+ 	  of the parameters.
+ 
++config PHY_REALTEK_TAURUS_SERDES
++	tristate "Realtek Taurus Ethernet SerDes PHY driver"
++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
++	depends on OF && HAS_IOMEM
++	select GENERIC_PHY
++	help
++	  Ethernet SerDes of Realtek Taurus SoCs. It connects the network
++	  interface to an external PHY using SGMII or 2500BASE-X.
++
++config PHY_REALTEK_TAURUS_LANE
++	tristate "Realtek Taurus lane PHY driver"
++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
++	depends on OF && HAS_IOMEM
++	select GENERIC_PHY
++	help
++	  Lane power control of the SerDes lanes of Realtek Taurus SoCs.
++	  Each lane serves PCIe, USB3 or SGMII/HSGMII controllers.
++
+ endif # ARCH_REALTEK || COMPILE_TEST
+diff --git a/drivers/phy/realtek/Makefile b/drivers/phy/realtek/Makefile
+@@ -1,3 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0
+ obj-$(CONFIG_PHY_RTK_RTD_USB2PHY)	+= phy-rtk-usb2.o
+ obj-$(CONFIG_PHY_RTK_RTD_USB3PHY)	+= phy-rtk-usb3.o
++obj-$(CONFIG_PHY_REALTEK_TAURUS_SERDES)	+= phy-taurus-serdes.o
++obj-$(CONFIG_PHY_REALTEK_TAURUS_LANE)	+= phy-taurus-lane.o
 diff --git a/drivers/net/phy/realtek/Kconfig b/drivers/net/phy/realtek/Kconfig
 index 23d453c..1463242 100644
 --- a/drivers/net/phy/realtek/Kconfig
@@ -314,3 +405,28 @@ index c461ccc..c5c718b 100644
  		.led_hw_control_set = rtl822xb_led_hw_control_set,
  	}, {
  		.match_phy_device = rtl8251b_c45_match_phy_device,
+--- a/drivers/net/phy/Kconfig
++++ b/drivers/net/phy/Kconfig
+@@ -542,6 +542,13 @@ config XILINX_GMII2RGMII
+ 	help
+ 	  This driver support xilinx GMII to RGMII IP core it provides
+ 	  the Reduced Gigabit Media Independent Interface(RGMII) between
+ 	  Ethernet physical media devices and the Gigabit Ethernet controller.
+ 
++config RTL9617C_GPHY_PHY
++	tristate "Realtek RTL9617C internal quad Gigabit PHY"
++	help
++	  Support for the integrated quad Gigabit Ethernet PHY (0x001ccac4)
++	  in Realtek RTL9617C/Taurus SoCs with chip-revision firmware patches
++	  and optional eFuse calibration.
++
+ endif # PHYLIB
+--- a/drivers/net/phy/Makefile
++++ b/drivers/net/phy/Makefile
+@@ -105,6 +105,7 @@ obj-$(CONFIG_NXP_TJA11XX_PHY)	+= nxp-tja11xx.o
+ obj-y				+= qcom/
+ obj-$(CONFIG_QSEMI_PHY)		+= qsemi.o
++obj-$(CONFIG_RTL9617C_GPHY_PHY)	+= rtl9617c_gphy.o
+ obj-$(CONFIG_REALTEK_PHY)	+= realtek/
+ obj-$(CONFIG_RENESAS_PHY)	+= uPD60620.o
+ obj-$(CONFIG_ROCKCHIP_PHY)	+= rockchip.o

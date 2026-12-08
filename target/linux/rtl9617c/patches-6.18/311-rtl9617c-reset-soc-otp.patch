@@ -1,0 +1,110 @@
+Subject: [PATCH] rtl9617c reset soc otp
+
+Consolidate the following independent patches in their original order.
+Original authors, descriptions and sign-offs:
+
+311-reset.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] reset: add Realtek Taurus reset controller driver
+
+Hook the Taurus reset controller driver, provided via files-6.18,
+into the reset subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+312-soc.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] soc: add Realtek Taurus SoC identification and spare registers drivers
+
+Add the Kconfig and Makefile glue for the Taurus SoC identification and
+spare register drivers provided via files-6.18.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+313-otp.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] nvmem: add Realtek Taurus OTP controller driver
+
+Hook the Taurus OTP nvmem driver, provided via files-6.18, into the
+nvmem subsystem.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
+diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
+@@ -259,6 +259,12 @@
+ 	  This driver uses SCMI Message Protocol to interact with the
+ 	  firmware controlling all the reset signals.
+ 
++config RESET_REALTEK_TAURUS
++	bool "Realtek Taurus reset controller"
++	depends on ARCH_REALTEK_TAURUS && OF
++	help
++	  Block reset lines of the Realtek Taurus SoCs.
++
+ config RESET_SIMPLE
+ 	bool "Simple Reset Controller Driver" if COMPILE_TEST || EXPERT
+ 	default ARCH_ASPEED || ARCH_BCMBCA || ARCH_BITMAIN || ARCH_REALTEK || ARCH_SOPHGO || ARCH_STM32 || (ARCH_INTEL_SOCFPGA && ARM64) || ARCH_SUNXI || ARC
+diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
+@@ -5,6 +5,7 @@
+ obj-y += starfive/
+ obj-y += sti/
+ obj-y += tegra/
++obj-$(CONFIG_RESET_REALTEK_TAURUS)	+= reset-taurus.o
+ obj-$(CONFIG_RESET_A10SR) += reset-a10sr.o
+ obj-$(CONFIG_RESET_ASPEED) += reset-aspeed.o
+ obj-$(CONFIG_RESET_ATH79) += reset-ath79.o
+diff --git a/drivers/soc/Kconfig b/drivers/soc/Kconfig
+@@ -21,6 +21,7 @@
+ source "drivers/soc/pxa/Kconfig"
+ source "drivers/soc/qcom/Kconfig"
+ source "drivers/soc/renesas/Kconfig"
++source "drivers/soc/realtek/Kconfig"
+ source "drivers/soc/rockchip/Kconfig"
+ source "drivers/soc/samsung/Kconfig"
+ source "drivers/soc/sophgo/Kconfig"
+diff --git a/drivers/soc/Makefile b/drivers/soc/Makefile
+@@ -27,6 +27,7 @@
+ obj-y				+= amlogic/
+ obj-y				+= qcom/
+ obj-y				+= renesas/
++obj-y				+= realtek/
+ obj-y				+= rockchip/
+ obj-$(CONFIG_SOC_SAMSUNG)	+= samsung/
+ obj-y				+= sophgo/
+diff --git a/drivers/soc/realtek/Kconfig b/drivers/soc/realtek/Kconfig
+@@ -0,0 +1,11 @@
++config SOC_REALTEK_TAURUS
++	bool
++	select SOC_BUS
++	help
++	  SoC identification support for the Realtek Taurus SoCs.
++
++config REALTEK_TAURUS_SPARE_REG
++	bool "Realtek Taurus spare register driver"
++	depends on SOC_REALTEK_TAURUS
++	help
++	  PER_SPARE register helper of the Realtek Taurus SoCs.
+diff --git a/drivers/soc/realtek/Makefile b/drivers/soc/realtek/Makefile
+@@ -0,0 +1,3 @@
++# SPDX-License-Identifier: GPL-2.0
++obj-$(CONFIG_SOC_REALTEK_TAURUS)	+= soc-taurus.o
++obj-$(CONFIG_REALTEK_TAURUS_SPARE_REG)	+= taurus-spare-reg.o
+diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
+@@ -474,4 +474,11 @@
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called nvmem_qoriq_efuse.
+ 
++config NVMEM_REALTEK_TAURUS_OTP
++	tristate "Realtek Taurus OTP nvmem"
++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
++	help
++	  One-time programmable memory of the Realtek Taurus SoCs, exposed
++	  through the SMC OTP service of the secure monitor.
++
+ endif
+diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
+@@ -93,3 +93,4 @@
+ nvmem_zynqmp_nvmem-y			:= zynqmp_nvmem.o
+ obj-$(CONFIG_NVMEM_QORIQ_EFUSE)		+= nvmem-qoriq-efuse.o
+ nvmem-qoriq-efuse-y			:= qoriq-efuse.o
++obj-$(CONFIG_NVMEM_REALTEK_TAURUS_OTP)	+= taurus-otp.o
