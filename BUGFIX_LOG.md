@@ -308,3 +308,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-143（P1，CODE_CHANGED）：GPIO 总线恢复生成 STOP 时先释放 SCL、再释放 SDA，原先只在九次脉冲结束时检查 SCL，没有检查生成 STOP 时 SCL 是否实际为高。增加该时点读回，低电平返回 EBUSY，读失败传递负 errno，统一释放 GPIO 并恢复 pinctrl。提交 996f178，parent 85230ba；不修改寄存器或 GPIO 电气配置。待实机验证 clock stretching、GPIO 极性及 STOP，不能宣称已解决控制器 STOP/BUSY 硬件语义。
 - PON/OMCI 已核对 pon_main.c probe error、shutdown/remove，mpcp.c 初始化/停止，omci_channel.c 收发长度与移除路径，omci.c MIC/dying gasp 停止：现有 IRQ mask/synchronize 和工作取消措施保留；尚未完整证明 NI 收包回调与 OMCI/OAM 销毁的同步，继续检查回调注册/注销链。TYFZA1 O4→O5 发光故障仍未解决。I2C FSM 拒绝零长/不支持 flags、十位读重复 START、超时清 msg、remove 先删 adapter 再释放 IRQ/clock 的保护保留。
 - 两个新提交均待编译/实机，可分别 revert。R10 继续 PON RX 生命周期，再 QoS/Crypto 等回归。下一编号 DRV-144；未编译、未刷机、不合并 master。
+
+### 2026-12-09 R10 第五/六批：PON RX 生命周期与 QoS 实例状态
+
+- DRV-144（P1 诊断，CODE_CHANGED）：OAM remove 检查并记录 FE detach 失败，仍执行后续 NI detach。提交 f90b02c，parent 5afc5dd。PON QM 接收在 RCU read lock 下执行，NI detach 清除 endpoint 后 synchronize_net，OAM remove 先 detach 再释放 OAM/OMCI；正常 RX 卸载同步已核对，不代表所有 TX/IRQ 或 FE 硬件清理均安全。
+- DRV-145（P1，CODE_CHANGED）：QoS 全局静态 qos_st 跨 NI probe/remove 残留 TBF rollback、handle、policer、EEE、FC 初始化标志。状态结构迁入 ni.h 并嵌入 struct rtl9617c_ni，ni_qos.c 全部访问改为对应 NI 实例；沿用 devm_kzalloc 与现有 qos_lock，不改变硬件编程逻辑或端口 bounce 行为。提交 4b802e9、eee6ea6，必须一起保留/逆序回退，后续可合并。静态核对旧 qos_st 访问消失、实例字段存在；未编译。待验证重绑、TBF/ETS/EEE 及硬件残留配置（软件状态隔离不等于硬件复位）。
+- 下一编号 DRV-146；继续 Crypto/TRNG、WDT/USB/SerDes 与补丁回归。FE/WFO DMA、I2C 硬件语义等 blocker 保留。未编译、未刷机、不合并 master。
