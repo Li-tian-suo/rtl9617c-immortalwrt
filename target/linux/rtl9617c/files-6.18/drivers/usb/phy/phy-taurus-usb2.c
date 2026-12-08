@@ -75,20 +75,31 @@ struct taurus_usb2_phy {
 	spinlock_t lock;
 };
 
-static void taurus_usb2_host_reset(struct taurus_usb2_phy *taurus_phy)
+static int taurus_usb2_host_reset(struct taurus_usb2_phy *taurus_phy)
 {
 	u32 reg_val = 0;
 	unsigned long flags;
 	int port_mask = taurus_phy->port_mask;
+	int ret;
 
-	reset_control_assert(taurus_phy->usbcore_reset);
+	ret = reset_control_assert(taurus_phy->usbcore_reset);
+	if (ret)
+		return ret;
 	msleep(20);
-	reset_control_deassert(taurus_phy->usbcore_reset);
+	ret = reset_control_deassert(taurus_phy->usbcore_reset);
+	if (ret)
+		return ret;
 	msleep(20);
 
 	if (port_mask & 0x2) {
-		if (reset_control_status(taurus_phy->usb2port1_reset) > 0)
-			reset_control_deassert(taurus_phy->usb2port1_reset);
+		ret = reset_control_status(taurus_phy->usb2port1_reset);
+		if (ret < 0 && ret != -ENOTSUPP)
+			return ret;
+		if (ret > 0 || ret == -ENOTSUPP) {
+			ret = reset_control_deassert(taurus_phy->usb2port1_reset);
+			if (ret)
+				return ret;
+		}
 	}
 
 	spin_lock_irqsave(&taurus_phy->lock, flags);
@@ -110,6 +121,7 @@ static void taurus_usb2_host_reset(struct taurus_usb2_phy *taurus_phy)
 	}
 
 	spin_unlock_irqrestore(&taurus_phy->lock, flags);
+	return 0;
 }
 
 static void taurus_usb2_rx_term_setup(struct taurus_usb2_phy *taurus_phy)
@@ -466,7 +478,9 @@ static int taurus_usb2_phy_probe(struct platform_device *pdev)
 	}
 	platform_set_drvdata(pdev, taurus_usb_phy);
 
-	taurus_usb2_host_reset(taurus_usb_phy);
+	ret = taurus_usb2_host_reset(taurus_usb_phy);
+	if (ret)
+		return dev_err_probe(dev, ret, "USB2 host reset failed\n");
 
 	ret = usb_add_phy_dev(&taurus_usb_phy->phy);
 	if (ret)

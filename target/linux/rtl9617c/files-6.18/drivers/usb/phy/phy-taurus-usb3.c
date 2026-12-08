@@ -80,12 +80,15 @@ static inline void taurus_usb3_phy_write(struct taurus_usb3_phy *taurus_phy,
 	writel(data, taurus_phy->serdes_regbase + offset);
 }
 
-static void taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
+static int taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
 {
 	u32 reg_val = 0;
 	unsigned long flags;
+	int ret;
 
-	phy_power_on(taurus_phy->serdes_phy);
+	ret = phy_power_on(taurus_phy->serdes_phy);
+	if (ret)
+		return ret;
 	msleep(20);
 
 	spin_lock_irqsave(&taurus_phy->lock, flags);
@@ -95,6 +98,7 @@ static void taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
 		    USB3CFG_PHY_VAUX_RESET_U2_PORT1);
 	writel(reg_val, taurus_phy->phy_regbase + USB3CFG_CNTRL_OFFSET);
 	spin_unlock_irqrestore(&taurus_phy->lock, flags);
+	return 0;
 }
 
 static void taurus_usb3_rx_term_setup(struct taurus_usb3_phy *taurus_phy)
@@ -133,6 +137,8 @@ static int taurus_usb3_phy_calibration(struct taurus_usb3_phy *taurus_phy)
 	do {
 		reg = taurus_usb3_phy_read(taurus_phy, 0x0b);
 		range = FIELD_GET(USB3PHY_RX_OFFSET_RANGE_MASK, reg);
+		if (range >= FIELD_MAX(USB3PHY_RX_OFFSET_RANGE_MASK))
+			break;
 		range++;
 		reg &= ~USB3PHY_RX_OFFSET_RANGE_MASK;
 		reg |= FIELD_PREP(USB3PHY_RX_OFFSET_RANGE_MASK, range);
@@ -430,11 +436,13 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, taurus_usb_phy);
-	taurus_usb3_host_reset(taurus_usb_phy);
+	ret = taurus_usb3_host_reset(taurus_usb_phy);
+	if (ret)
+		return dev_err_probe(dev, ret, "USB3 host reset failed\n");
 
 	ret = usb_add_phy_dev(&taurus_usb_phy->phy);
 	if (ret)
-		goto err;
+		phy_power_off(taurus_usb_phy->serdes_phy);
 
 err:
 	return ret;

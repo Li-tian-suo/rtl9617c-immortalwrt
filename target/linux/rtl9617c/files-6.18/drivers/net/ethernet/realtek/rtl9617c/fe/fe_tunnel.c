@@ -2398,7 +2398,7 @@ static int rtl_fe_dual_parse_type(const char *token, unsigned int *type)
  * and Control to zero, FMR to 0xffffffff) unless clear_on_free=0; the DS-Lite
  * and 6RD flow parser is only active when the dual_hdr module parameter is set.
  */
-static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
+static ssize_t rtl_fe_dual_debugfs_write_locked(struct file *file,
 					 const char __user *ubuf,
 					 size_t count, loff_t *ppos)
 {
@@ -2456,6 +2456,35 @@ static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
 	token = rtl_fe_dual_token(&cursor);
 	if (!token || kstrtouint(token, 0, &index))
 		return -EINVAL;
+
+	/* FE lock serializes debug mutations against normal flow installation. */
+	mutex_lock(&t->lock);
+	if (sysfs_streq(cmd, "content-free") || sysfs_streq(cmd, "content-raw")) {
+		ret = index >= RTL_FE_DUAL_CONTENT_ENTRIES ? -EINVAL :
+		      t->content_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
+	} else if (sysfs_streq(cmd, "control-free") || sysfs_streq(cmd, "control-raw") ||
+		   sysfs_streq(cmd, "control-set")) {
+		ret = index >= RTL_FE_DUAL_CONTROL_ENTRIES ? -EINVAL :
+		      t->control_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
+	} else if (sysfs_streq(cmd, "fmr-free") || sysfs_streq(cmd, "fmr-set")) {
+		ret = index >= RTL_FE_DUAL_FMR_ENTRIES ? -EINVAL :
+		      t->fmr_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
+		if (!ret && fe->enabled)
+			ret = -EBUSY;
+	} else if (sysfs_streq(cmd, "eif-alloc") || sysfs_streq(cmd, "eif-free") ||
+		   sysfs_streq(cmd, "vxlan-dport") || sysfs_streq(cmd, "vxlan-sport-range") ||
+		   sysfs_streq(cmd, "ecn-check") || sysfs_streq(cmd, "6rd-remap") ||
+		   sysfs_streq(cmd, "mapt-cfg")) {
+		ret = fe->enabled ? -EBUSY : 0;
+		for (i = 0; !ret && i < RTL_FE_DUAL_CONTROL_ENTRIES; i++)
+			if (t->sessions[i].active)
+				ret = -EBUSY;
+	} else {
+		ret = 0;
+	}
+	mutex_unlock(&t->lock);
+	if (ret)
+		goto failed;
 
 	if (sysfs_streq(cmd, "content-free")) {
 		if (rtl_fe_dual_token(&cursor))
@@ -2760,6 +2789,20 @@ failed:
 	mutex_lock(&t->lock);
 	snprintf(t->last, sizeof(t->last), "%s failed: %d", cmd, ret);
 	mutex_unlock(&t->lock);
+	return ret;
+}
+
+static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
+					const char __user *ubuf,
+					size_t count, loff_t *ppos)
+{
+	struct seq_file *s = file->private_data;
+	struct rtl_fe *fe = s->private;
+	ssize_t ret;
+
+	mutex_lock(&fe->lock);
+	ret = rtl_fe_dual_debugfs_write_locked(file, ubuf, count, ppos);
+	mutex_unlock(&fe->lock);
 	return ret;
 }
 
