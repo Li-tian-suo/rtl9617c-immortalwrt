@@ -37,6 +37,7 @@ struct taurus_wdt {
 	u32			delay_reset;
 	bool			rst;
 	bool			ctrl_clksel;
+	bool			resume_running;
 	u8			delay_type;
 	spinlock_t		io_lock;
 	struct watchdog_device	wdt_device;
@@ -445,7 +446,18 @@ static int __maybe_unused taurus_wdt_suspend(struct device *dev)
 {
 	struct taurus_wdt *wdt = dev_get_drvdata(dev);
 
+	unsigned long flags;
+
+	spin_lock_irqsave(&wdt->io_lock, flags);
+	wdt->resume_running = !!(taurus_wdt_readreg(wdt, TAURUS_WDT_CTRL) &
+				TAURUS_WDT_CTRL_WDTEN);
+	spin_unlock_irqrestore(&wdt->io_lock, flags);
 	taurus_wdt_stop(&wdt->wdt_device);
+	spin_lock_irqsave(&wdt->io_lock, flags);
+	taurus_wdt_writereg(wdt, TAURUS_WDT_IE_0, 0);
+	spin_unlock_irqrestore(&wdt->io_lock, flags);
+	if (wdt->irq >= 0)
+		disable_irq(wdt->irq);
 	clk_disable_unprepare(wdt->clk);
 
 	return 0;
@@ -459,7 +471,15 @@ static int __maybe_unused taurus_wdt_resume(struct device *dev)
 	ret = clk_prepare_enable(wdt->clk);
 	if (ret)
 		return ret;
-	taurus_wdt_start(&wdt->wdt_device);
+	if (wdt->resume_running) {
+		ret = taurus_wdt_start(&wdt->wdt_device);
+		if (ret) {
+			clk_disable_unprepare(wdt->clk);
+			return ret;
+		}
+	}
+	if (wdt->irq >= 0)
+		enable_irq(wdt->irq);
 
 	return 0;
 }

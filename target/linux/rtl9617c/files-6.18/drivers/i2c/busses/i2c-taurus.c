@@ -55,6 +55,7 @@ enum {
 	TAURUS_I2C_STATE_START,
 	TAURUS_I2C_STATE_WAITING_FOR_ADDR_1_ACK,
 	TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK,
+	TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK,
 	TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK,
 	TAURUS_I2C_STATE_WAITING_FOR_READ_ACK,
 };
@@ -181,6 +182,7 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
 	    ((drv_data->ack & TAURUS_BIW_ACK_ACK_OUT) &&
 	     (drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_ADDR_1_ACK ||
 	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK ||
+	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK ||
 	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK))) {
 		if (drv_data->ack & TAURUS_BIW_ACK_AL)
 			drv_data->rc = -EAGAIN;
@@ -209,19 +211,29 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
 		}
 		fallthrough;
 	case TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK:
+		if ((msg->flags & (I2C_M_TEN | I2C_M_RD)) ==
+		    (I2C_M_TEN | I2C_M_RD) && !(msg->flags & I2C_M_NOSTART)) {
+			drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK;
+			taurus_wr_reg(drv_data, TAURUS_BIW_TXR, drv_data->addr1 | 1);
+			taurus_wr_reg(drv_data, TAURUS_BIW_CTRL,
+				      TAURUS_BIW_CTRL_START | TAURUS_BIW_CTRL_WRITE);
+			break;
+		}
+		fallthrough;
+	case TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK:
 		if (msg->flags & I2C_M_RD) {
 			drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_READ_ACK;
 
 			drv_data->bytes_left--;
 
-			if (drv_data->bytes_left || drv_data->nostop)
+			if (drv_data->bytes_left)
 				taurus_wr_reg(drv_data, TAURUS_BIW_CTRL,
 					      TAURUS_BIW_CTRL_READ);
 			else
 				taurus_wr_reg(drv_data, TAURUS_BIW_CTRL,
 					      TAURUS_BIW_CTRL_READ |
 					      TAURUS_BIW_CTRL_ACK_IN |
-					      TAURUS_BIW_CTRL_STOP);
+					      (drv_data->nostop ? 0 : TAURUS_BIW_CTRL_STOP));
 		} else {
 			drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK;
 
@@ -349,7 +361,8 @@ static void taurus_i2c_prepare_for_io(struct taurus_i2c_data *drv_data,
 		dir = 1;
 
 	if (msg->flags & I2C_M_TEN) {
-		drv_data->addr1 = 0xf0 | (((u32)msg->addr & 0x300) >> 7) | dir;
+		/* Ten-bit reads start with the write-form address and repeat START. */
+		drv_data->addr1 = 0xf0 | (((u32)msg->addr & 0x300) >> 7);
 		drv_data->addr2 = (u32)msg->addr & 0xff;
 	} else {
 		drv_data->addr1 = ((u32)msg->addr & 0x7f) << 1 | dir;

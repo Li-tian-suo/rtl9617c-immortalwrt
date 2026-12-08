@@ -482,7 +482,7 @@ static int l3te_port_shaper_set_locked(struct rtl9617c_ni *ni,
 	return l2te_wait_clear(ni, RTL_L3TE_SHP_PORT_ACCESS);
 }
 
-static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
+static int l2te_port_policer_set_locked(struct rtl9617c_ni *ni, unsigned int port_id,
 				 bool enable, u64 cir_kbps, u64 pir_kbps,
 				 u32 burst_bytes)
 {
@@ -502,7 +502,7 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
 		      min_bs, 0xfffU);
 	pbs = cbs;
 
-	mutex_lock(&qos_lock);
+	lockdep_assert_held(&qos_lock);
 	ret = l2te_wait_clear(ni, RTL_L2TE_POL_PORT_ACCESS);
 	if (ret)
 		goto out;
@@ -532,7 +532,6 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
 		   FIELD_PREP(POL_CTRL0_TYPE_MASK, type) |
 		   FIELD_PREP(POL_CTRL0_IPG_MASK, 20));
 out:
-	mutex_unlock(&qos_lock);
 	return ret;
 }
 
@@ -736,7 +735,7 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
 	return ret;
 }
 
-static int qos_setup_flower(struct rtl9617c_ni_port *port,
+static int qos_setup_flower_locked(struct rtl9617c_ni_port *port,
 			    struct flow_cls_offload *f)
 {
 	const struct flow_action_entry *act;
@@ -749,7 +748,7 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 	if (f->command == FLOW_CLS_DESTROY) {
 		if (qos_st.police_active[port->id] &&
 		    qos_st.police_cookie[port->id] == f->cookie) {
-			ret = l2te_port_policer_set(port->ni, port->id, false,
+			ret = l2te_port_policer_set_locked(port->ni, port->id, false,
 						   0, 0, 0);
 			if (!ret) {
 				qos_st.police_active[port->id] = false;
@@ -763,6 +762,26 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 	if (f->command != FLOW_CLS_REPLACE || !f->rule)
 		return -EOPNOTSUPP;
 
+	/* Hardware meters the whole port, never an individual flower match. */
+	if (f->common.chain_index || f->common.protocol != htons(ETH_P_ALL) ||
+	    f->rule->match.dissector->used_keys &
+	    ~(BIT_ULL(FLOW_DISSECTOR_KEY_BASIC) | BIT_ULL(FLOW_DISSECTOR_KEY_CONTROL)))
+		return -EOPNOTSUPP;
+	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_BASIC)) {
+		struct flow_match_basic match;
+
+		flow_rule_match_basic(f->rule, &match);
+		if (match.mask->n_proto || match.mask->ip_proto)
+			return -EOPNOTSUPP;
+	}
+	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_CONTROL)) {
+		struct flow_match_control match;
+
+		flow_rule_match_control(f->rule, &match);
+		if (match.mask->addr_type || match.mask->flags || match.mask->thoff)
+			return -EOPNOTSUPP;
+	}
+
 	/* Only one port-wide policer is available per ingress port. */
 	if (qos_st.police_active[port->id] &&
 	    qos_st.police_cookie[port->id] != f->cookie)
@@ -775,14 +794,16 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 			continue;
 
 		if (!act->police.rate_bytes_ps || act->police.rate_pkt_ps ||
-		    act->police.avrate)
+		    act->police.avrate || act->police.exceed.act_id != FLOW_ACTION_DROP ||
+		    (act->police.notexceed.act_id != FLOW_ACTION_ACCEPT &&
+		     act->police.notexceed.act_id != FLOW_ACTION_PIPE))
 			return -EOPNOTSUPP;
 		cir_kbps = max_t(u64, div_u64(act->police.rate_bytes_ps, 125), 1);
 		pir_kbps = max(cir_kbps, div_u64(act->police.peakrate_bytes_ps, 125));
 		if (pir_kbps > 65535999ULL)
 			return -EOPNOTSUPP;
 		/* flow_action_entry.police.burst is already expressed in bytes. */
-		ret = l2te_port_policer_set(port->ni, port->id, true,
+		ret = l2te_port_policer_set_locked(port->ni, port->id, true,
 					   cir_kbps, pir_kbps, act->police.burst);
 		if (!ret) {
 			qos_st.police_cookie[port->id] = f->cookie;
@@ -792,6 +813,19 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 	}
 
 	return -EOPNOTSUPP;
+}
+
+static int qos_setup_flower(struct rtl9617c_ni_port *port,
+			    struct flow_cls_offload *f)
+{
+	int ret;
+
+	if (!f)
+		return -EINVAL;
+	mutex_lock(&qos_lock);
+	ret = qos_setup_flower_locked(port, f);
+	mutex_unlock(&qos_lock);
+	return ret;
 }
 
 static LIST_HEAD(rtl_ni_qos_block_cb_list);
