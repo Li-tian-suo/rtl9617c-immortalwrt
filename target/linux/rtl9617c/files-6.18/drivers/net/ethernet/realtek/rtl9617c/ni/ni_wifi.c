@@ -25,7 +25,7 @@ int rtl9617c_ni_wifi_attach(struct device *dev,
 	if (!ni->fe)
 		return -EOPNOTSUPP;
 	for (id = 1; id <= RTL_NI_WIFI_IDS; id++)
-		if (!rcu_access_pointer(ni->wifi[id]))
+		if (!rcu_access_pointer(ni->wifi[id]) && !ni->wifi_id_quarantined[id])
 			break;
 	if (id > RTL_NI_WIFI_IDS)
 		return -ENOSPC;
@@ -48,7 +48,7 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
 	struct rtl9617c_ni *ni = dev_get_drvdata(dev);
 	struct rtl9617c_ni_wifi_endpoint *endpoint;
 	unsigned int c;
-	int ret;
+	int ret, drain_ret;
 
 	ASSERT_RTNL();
 	if (!id || id > RTL_NI_WIFI_IDS)
@@ -57,12 +57,16 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
 	if (!endpoint)
 		return -ENODEV;
 
-	ret = rtl_fe_flush_port(ni->fe, endpoint->netdev);
+	ret = rtl_fe_detach_wifi_port(ni->fe, endpoint->netdev);
 	if (ret)
 		dev_warn(ni->dev, "Wi-Fi FE flow cleanup failed: %d\n", ret);
-	ret = rtl_ni_dma_vp_drain_wait(&ni->dma);
-	if (ret)
-		dev_warn(ni->dev, "Wi-Fi VP drain timed out: %d\n", ret);
+	drain_ret = rtl_ni_dma_vp_drain_wait(&ni->dma);
+	if (drain_ret)
+		dev_warn(ni->dev, "Wi-Fi VP drain timed out: %d\n", drain_ret);
+	if (ret || drain_ret) {
+		ni->wifi_id_quarantined[id] = true;
+		dev_warn(ni->dev, "Wi-Fi ID%u quarantined until NI reprobe\n", id);
+	}
 	usleep_range(1000, 2000);
 
 	for (c = 0; c < ni->qm.num_rxq; c++) {
@@ -86,7 +90,7 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
 	synchronize_net();
 	dev_put(endpoint->netdev);
 	rtl_ni_engine_put(ni);
-	return 0;
+	return ret ?: drain_ret;
 }
 EXPORT_SYMBOL_GPL(rtl9617c_ni_wifi_detach);
 

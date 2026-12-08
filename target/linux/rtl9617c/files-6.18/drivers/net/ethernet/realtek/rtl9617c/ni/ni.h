@@ -341,6 +341,8 @@ struct rtl9617c_ni {
 	struct net_device __rcu *rx_dev[RTL_NI_PORTS];
 	struct rtl9617c_ni_endpoint __rcu *pon;
 	struct rtl9617c_ni_wifi_endpoint __rcu *wifi[RTL_NI_WIFI_IDS + 1];
+	/* RTNL protected: never recycle IDs with uncertain hardware ownership. */
+	bool wifi_id_quarantined[RTL_NI_WIFI_IDS + 1];
 	struct rtl_ni_wifi_radio wifi_radio[RTL_NI_WIFI_RADIOS];
 	u8 mac[ETH_ALEN];
 	bool serdes_on;

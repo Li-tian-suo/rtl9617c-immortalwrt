@@ -2389,6 +2389,7 @@ static void rtl_fe_rule_key(const struct rtl_fe_rule *data,
 static bool rtl_fe_port_ready(const struct rtl_fe_port *port)
 {
 	return !port->retired && port->bindings && tc_can_offload(port->netdev) &&
+	       (port->source != FE_SOURCE_WIFI || port->wifi_id) &&
 	       (port->source != FE_SOURCE_PON || port->fe->pon_attached);
 }
 
@@ -3199,16 +3200,16 @@ unlock:
 static int rtl_fe_flush_locked(struct rtl_fe *fe, struct rtl_fe_port *port)
 {
 	struct rtl_fe_flow *flow, *next;
-	int ret;
+	int ret = 0, err;
 
 	list_for_each_entry_safe(flow, next, &fe->flows, list) {
 		if (flow->input != port && flow->output != port)
 			continue;
-		ret = rtl_fe_delete(fe, flow);
-		if (ret)
-			return ret;
+		err = rtl_fe_delete(fe, flow);
+		if (err && !ret)
+			ret = err;
 	}
-	return 0;
+	return ret;
 }
 
 static void rtl_fe_block_release(void *priv)
@@ -3331,6 +3332,7 @@ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
 			 unsigned int id)
 {
 	struct rtl_fe_port *port;
+	struct rtl_fe_flow *flow;
 	int ret;
 
 	if (!fe)
@@ -3339,6 +3341,15 @@ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
 	mutex_lock(&fe->lock);
 	port = rtl_fe_port_find(fe, netdev);
 	if (port) {
+		/* Do not change the identity of a port with outstanding flows. */
+		if (port->wifi_id != id) {
+			list_for_each_entry(flow, &fe->flows, list) {
+				if (flow->input == port || flow->output == port) {
+					mutex_unlock(&fe->lock);
+					return -EBUSY;
+				}
+			}
+		}
 		port->wifi_id = id;
 		port->llid = id;
 		netdev->hw_features |= NETIF_F_HW_TC;
@@ -3466,6 +3477,28 @@ int rtl_fe_flush_port(struct rtl_fe *fe, struct net_device *netdev)
 	ret = rtl_fe_flush_locked(fe, port);
 	if (ret)
 		fe->error = ret;
+	mutex_unlock(&fe->lock);
+	return ret;
+}
+
+int rtl_fe_detach_wifi_port(struct rtl_fe *fe, struct net_device *netdev)
+{
+	struct rtl_fe_port *port;
+	int ret = 0;
+
+	if (!fe)
+		return 0;
+
+	mutex_lock(&fe->lock);
+	port = rtl_fe_port_find(fe, netdev);
+	if (port && port->source == FE_SOURCE_WIFI) {
+		/* Keep block bindings across DOWN/UP, but stop new offloads. */
+		port->wifi_id = 0;
+		rtl_fe_wifi_forget_port(fe, port);
+		ret = rtl_fe_flush_locked(fe, port);
+		if (ret)
+			fe->error = ret;
+	}
 	mutex_unlock(&fe->lock);
 	return ret;
 }
