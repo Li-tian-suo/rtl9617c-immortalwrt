@@ -4462,6 +4462,7 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 	if (!fe)
 		return;
 
+	rtl_fe_napt6_unpublish(fe);
 	debugfs_remove_recursive(fe->debugfs);
 	unregister_netdevice_notifier(&fe->netdev_nb);
 	unregister_netevent_notifier(&fe->neigh_nb);
