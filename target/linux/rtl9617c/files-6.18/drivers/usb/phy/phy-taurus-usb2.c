@@ -402,6 +402,13 @@ static int taurus_usb2_phy_probe(struct platform_device *pdev)
 					 &taurus_usb_phy->port_mask);
 	if (ret)
 		goto err;
+	if (!taurus_usb_phy->port_mask ||
+	    (taurus_usb_phy->port_mask & ~GENMASK(TAURUS_USB2_PORTNUM - 1, 0)))
+		return dev_err_probe(dev, -EINVAL, "invalid USB2 port mask\n");
+	if (resource_size(res) < ((taurus_usb_phy->port_mask & BIT(1)) ?
+				 USB2CFG_PHY_PORT1_FORCE_MODE_OFFSET :
+				 USB2CFG_PHY_PORT0_FORCE_MODE_OFFSET) + sizeof(u32))
+		return dev_err_probe(dev, -EINVAL, "USB2 register resource too small\n");
 
 	taurus_usb_phy->phy_data = phy_data;
 
