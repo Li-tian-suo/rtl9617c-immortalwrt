@@ -265,6 +265,18 @@ int rtl_fe_napt6_prefix_add(struct rtl_fe *fe, u64 prefix,
 			ret = -EOVERFLOW;
 			goto unlock;
 		}
+		/* A failed final delete may have partially cleared this slot. */
+		{
+			u64 hw_prefix;
+
+			ret = rtl_fe_napt6_prefix_read(fe, i, &hw_prefix);
+			if (ret)
+				goto unlock;
+			if (hw_prefix != prefix) {
+				ret = -EIO;
+				goto unlock;
+			}
+		}
 		n->prefixes[i].refs++;
 		*index = i;
 		ret = 0;
