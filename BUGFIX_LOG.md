@@ -1,0 +1,123 @@
+# RTL9617C Bug 修复日志 / 续接工作台账
+
+最后更新：2026-12-08（UTC+8）。本文件是开发分支的事实记录与交接入口，不是实机验收报告。
+
+## 1. 当前基线与约束
+
+- 仓库：`Li-tian-suo/rtl9617c-immortalwrt`；开发分支：`dev/rtl9617c-bugfix`。
+- 修复前基线：`4a4995f25c06ab181631332d3a6d29c11c33d830`。
+- 当前 master / 开发分支起点：`e10572345a99b790f647e164078768130bc0b64e`。
+- 本日志所覆盖的最后代码提交（不含本日志提交本身）：`d3d2c1f5e53cdd2eea880a9611cc62116df7fbe4`。
+- 修复历史核对：2026-12-08 GitHub commits/compare；日志前 master 领先关系为 dev ahead=19, behind=0。含 master 两次修复共 21 个提交。日志提交不计入代码修复批次。
+- DRV-098 是既有历史编号的终点，不代表 98 个独立 Bug 均已确认修复。历史上编号和批次存在交叉，以提交 SHA 为准。
+- 所有 dev 代码修改均为未统一编译的候选修复；不要写为 BUILD_PASS 或 RUNTIME_PASS。开发分支 push 不匹配现有 master 构建触发器；初期两次 master 修改曾触发构建。最近一次代码提交的 push runs 为空。
+- 禁止修一处就触发一次编译。完成收尾静态审查后冻结候选版本，经用户同意再统一构建。未经用户确认不得合并 master、触发 workflow_dispatch、刷机、写 EEPROM/factory/OTP 或试写寄存器。
+- 保持八个设备 profile、现有 PON/FXS/Wi-Fi/硬件加速及设备树兼容性；保留上游历史与原补丁作者签署记录。
+
+## 2. 验证状态定义
+
+| 状态 | 含义 |
+|---|---|
+| CODE_CHANGED | 已提交代码修改，尚非修复验收 |
+| STATIC_REVIEWED | 对指定函数或补丁进行静态检查，写清范围 |
+| PATCH_FORMAT_PASS | 补丁区块行数一致性检查通过 |
+| PATCH_APPLY_PASS | 在实际固定版本内核树按完整补丁顺序应用成功 |
+| BUILD_PASS | 对应 SHA、profile 的构建成功并留存产物 |
+| RUNTIME_PASS | 对应设备与场景的实机日志证明通过 |
+| BLOCKED / DEFERRED | 缺少证据、硬件或源码条件，明确限制 |
+
+目前所有下面的代码修复默认为 CODE_CHANGED，静态检查范围见备注。14 个补丁 155 个区块的行数检查在 d13bca5 时通过；PATCH_APPLY_PASS、统一 BUILD_PASS、RUNTIME_PASS 均未取得。
+
+## 3. 历史修复（按提交时间正序）
+
+| 序号 | 提交 | 模块 | 实际改动摘要 | 验证限制 / 后续 |
+|---:|---|---|---|---|
+| 1 | [`2d90581`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/2d90581a9a64bbde0c65fcd33938258dee08d712) | CI / Feed（master） | 固定 Actions、OpenClash SHA；从 feeds.conf.default 提取 RTL9617C feed SHA 验证；减少重复配置。 | CI 结果未在本次复核；曾触发 push 构建。 |
+| 2 | [`e105723`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/e10572345a99b790f647e164078768130bc0b64e) | TRNG / OTP / WDT（master） | TRNG IRQ 失败电源清理、允许零随机字；OTP 防越界；WDT 时钟与可选 IRQ 错误传播。 | 本开发分支基线；此前 push 构建结果未在本次复核。 |
+| 3 | [`4f47266`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/4f4726697278df33832bd24de977c6170540eba0) | PON / OMCI | 非线性 SKB 头部拉取和 trim；dying gasp 空指针、临时密钥擦除；PON probe 失败清理。 | 待编译及 PON 模式切换验证。 |
+| 4 | [`17fcc7d`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/17fcc7d3f110b7612d383b27e16635d5bfc0520e) | NI DMA / FE | 部分 VP 启动失败回滚；TX prefix/长度校验；FE 延迟任务停用后销毁分类器/NPTv6。 | 待核对 QM 部分启动回滚及工作生产者。 |
+| 5 | [`2140f19`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/2140f198cee5fafb8dd7c82cea0e21c10a101804) | Wi-Fi / NPTv6 | Wi-Fi SKB 扩展 COW 与最小以太帧校验；前缀引用溢出保护；FE flush 失败日志。 | 引用上限随后修正；WFO 回收仍待审。 |
+| 6 | [`ed2b7c4`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/ed2b7c46e8d7182c2d2fc4e7c1cb8470c54ff4f7) | NPTv6 | 将引用计数上限更正为 U16_MAX。 | 必须与前一提交一起保留。 |
+| 7 | [`65da662`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/65da6627b2d068b960a568ae961b57a43ca364d6) | I²C / QoS / QSPI | 最终 NACK、仲裁失败、超时竞争与时钟验证；QoS 失败不提前更新状态；QSPI 长度与 idle 校验。 | 待总线/硬件 QoS 验证。 |
+| 8 | [`4ffe1ee`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/4ffe1eeaf24a8a8006d525096de17ed6b7d79029) | FE Tunnel | retiring 状态与表项保留，删除完成前不重用资源；VXLAN 端口耗尽返回 ENOSPC。 | 端口回收、失败重试与串行化待审。 |
+| 9 | [`1855880`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/1855880a5e5939a2db2afb51ed9f149cc3bd78af) | Tunnel / Crypto / PCIe | 失败回滚隔离资源；Crypto IRQ 错误与敏感缓冲清理；PCIe reset 错误传播。 | 首个 control 写失败路径是否进入隔离清理需复查。 |
+| 10 | [`26ea42e`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/26ea42e33a153dd046a623519bb46459442958d8) | Tunnel DebugFS / USB PHY | FE 锁与 owner 限制 debug 修改；USB2 reset、USB3 上电/注册错误及校准范围检查。 | debugfs 生命周期、USB reset status 兼容性待审。 |
+| 11 | [`579cba9`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/579cba919176663f992e716d554ca1c234e8c87e) | SerDes / MIB / USB3 | SerDes DT 解析及寄存器边界；GE 采样失败不置零；USB3 电源引用与互斥锁。 | 核对清零式计数器、USB 重新初始化及上电配对。 |
+| 12 | [`da8e2ba`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/da8e2bad7af9d41efd8a0cd5bfcdabfd3564ad07) | PON / Factory | 先注册 IRQ 后启用中断；六项 optional factory 字符串传播 EPROBE_DEFER。 | 只读，不改 factory 内容；待 probe 验证。 |
+| 13 | [`27f3421`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/27f3421d66b07da5d07c62ac584923c4b5abe7e4) | XG-PON / BOSA | OMCI 空指针、PLOAM 错误码重置；O5 连续稳定后恢复队列；BOSA 校准范围和页恢复日志。 | TYFZA1 TX fault/O4→O5 根因未确认。 |
+| 14 | [`a312c00`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/a312c004ae31bf7f4503b980551ef6d344b90fe8) | GPON / EPON / OMCI | GPON OMCC 状态、OMCI 临时密钥及有效位；EPON 先停止生产者再同步 IRQ/工作。 | 核对 ITU 光事件共用 IRQ 不被 EPON guard 误伤。 |
+| 15 | [`5c28739`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/5c28739cd71723344022dcfec7cabf7093314cfa) | Netfilter | TEARDOWN 拒绝 ADD/STATS；IP 长度边界；L2TP/PPTP、DS-Lite/6RD 跨 netns 拒绝卸载。 | 需在实际 6.18.y + generic 补丁树上应用验证，非编译通过。 |
+| 16 | [`28c426a`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/28c426a8f71234fbd9240771e6be68ae1e82d1b1) | 补丁整理 I | 基础独立补丁 10→4；总数 33→27。 | 保留修改区块及原作者信息。 |
+| 17 | [`94797ca`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/94797cae14e990a80cd8181718bbd25726fcd264) | 补丁整理 II | Reset/SoC/OTP、USB/PCIe、Bridge/SKB、MDIO/PHY 整合；27→20。 | 保留修改区块。 |
+| 18 | [`129d2ec`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/129d2ecf09f0aa0fc9e1066d60c555eb0b99b6d2) | 补丁整理 III / PINCTRL (DRV-078) | RNG/Crypto、SPI NAND 芯片支持、PPPoE/teardown；20→17；恢复 DHC PINCTRL_RTD 独立依赖。 | NAND BBT 保持独立。 |
+| 19 | [`d13bca5`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/d13bca5adf8445badb2f577ee036854f714d4b7c) | 补丁整理 IV (DRV-079~080) | 标准文件头 35 处；修复 GPHY Makefile hunk 计数；17→14；155 个 hunk 行数检查无错误。 | 未应用到实际内核树；不能标记 PATCH_APPLY_PASS。 |
+| 20 | [`fbe36e7`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/fbe36e7970da75a8aa21d6b6d14b0c9efda84580) | I²C / QoS (DRV-081~089) | GPIO 恢复错误处理与释放，拒绝零长度多消息，SMBus QUICK 能力修正；Policer burst 已是 bytes；速率转换防溢出、单规则准入。 | 需核对 Policer 匹配、I²C 时序。 |
+| 21 | [`d3d2c1f`](https://github.com/Li-tian-suo/rtl9617c-immortalwrt/commit/d3d2c1f5e53cdd2eea880a9611cc62116df7fbe4) | I²C / WDT / QoS (DRV-090~098) | 10-bit 读重复 START、单字节 NACK；WDT 保存休眠前运行状态与 IRQ 停止；Policer 仅端口全匹配、动作校验及统一锁。 | 待复核 I²C NOSTART/STOP、WDT PM/核心 ping、QoS TBF 回滚。 |
+
+## 4. 当前补丁清单（14 个）
+
+目录 `target/linux/rtl9617c/patches-6.18/`；原始 33 → 27 → 20 → 17 → 14，减少 57.6%。
+
+| 编号 | 文件 | hunks（d13bca5） |
+|---|---|---:|
+| 300 | 300-rtl9617c-platform-gpio.patch | 11 |
+| 305 | 305-rtl9617c-system-peripherals.patch | 18 |
+| 314 | 314-rtl9617c-usb-pcie.patch | 4 |
+| 317 | 317-rtl9617c-rng-crypto.patch | 6 |
+| 401 | 401-mtd-nand-bbt-fix-genmask-shift-overflow.patch | 1 |
+| 402 | 402-spinand-device-support.patch | 5 |
+| 650 | 650-netfilter-flowtable-pppoe-teardown.patch | 9 |
+| 654 | 654-netfilter-flowtable-offload-l2tp-pptp.patch | 30 |
+| 655 | 655-netfilter-flowtable-work-lifetime.patch | 5 |
+| 656 | 656-netfilter-flowtable-offload-dslite-6rd.patch | 28 |
+| 657 | 657-netfilter-flowtable-trim-l2-padding.patch | 7 |
+| 660 | 660-rtl9617c-bridge-offload.patch | 5 |
+| 700 | 700-rtl9617c-ethernet-phy.patch | 23 |
+| 730 | 730-net-ethernet-realtek-rtl9617c.patch | 3 |
+
+保留 Netfilter 650/654/655/656/657 顺序，不能因为数量而强行拼接。对比实际内核版本、generic backport/pending/hack 与 target patches；全量 patch apply 前不得宣称合并源码等价。原 NAND 芯片参数、ECC、BBT 布局不做猜测性修改。
+
+## 5. 收尾待办（不是已确认 Bug 列表）
+
+优先级 P0：可能导致启动失败、崩溃、数据路径错误或破坏回退；P1：有明确影响的正确性问题；P2：可后置优化。每项应以源码证据或日志判定 FIXED / NOT_A_BUG / DEFERRED，不要求所有可疑点都改代码。
+
+| ID | 优先级 | 文件 / 模块 | 需检查的证据和验收 |
+|---|---|---|---|
+| R01 | P0 | fe/fe_tunnel.c | 首次 control_write 失败是否走 quarantine；失败释放是否保留 owner/bitmap；retiring、FE 锁、session 数组边界；确认无提前重用。 |
+| R02 | P0 | ni/ni_wifi.c、rtl9617c-wifi.c、ni_dma.c、ni_qm.c | detach/flush/drain 超时与 DMA free 顺序；DMA/QM 部分启动回滚；RCU、SKB 扩展及引用；不能在硬件仍访问时释放。 |
+| R03 | P0 | PON / MPCP / OMCI / XG-PON | 复核共用光事件 IRQ、stop/work 锁、密钥有效位与 O5 队列恢复；不更改校准。TYFZA1 O4→O5/TX fault 仅标为 BLOCKED（需原厂与新固件日志及光模块状态对照）。 |
+| R04 | P0 | I²C | 10-bit read、单字节与多字节 NACK、NOSTART、STOP、IRQ 在超时/恢复/卸载阶段的生命周期；错误情况下总线能释放。标准协议检查与真实硬件验证分别记录。 |
+| R05 | P0 | kernel patches / Kconfig | 固定实际内核 6.18.y 及 generic patch 树；检查 14 个 target patches 按完整顺序应用、无 reject；复核 upstream API 与 Kconfig/Makefile。 |
+| R06 | P1 | ni/ni_qos.c | TBF L2/L3 替换失败的旧配置恢复；Policer 匹配、动作、MTU/overhead、并发与端口软件状态；不盲改硬件。 |
+| R07 | P1 | crypto/realtek/rtk-taurus-crypto.c | DMA 超时清理、workqueue 与 remove、key wipe、PE 共享资源所有权；确定性缺陷才修复。 |
+| R08 | P1 | TRNG / watchdog / USB3 / SerDes | TRNG 多实例与 COW/读同步；WDT suspend 与 watchdog core ping/clock 状态、nowayout；USB3 power 引用及 reset 状态兼容；设备树解析和边界。 |
+| R09 | P1 | MIB / NPTv6 / bridge | clear-on-read 采样错误补偿、prefix refs/重载失败、FDB 老化/锁/设备退出。 |
+| R10 | P0 | 全历史回归审查 | 从 e105723 到冻结 SHA 比较，尤其此前修复引入的新类型/API/锁顺序/错误路径缺陷。用实际源码和补丁应用证据收尾。 |
+| R11 | P1 | 板级支持 | 八个 profile、DTS、NAND 分区、factory 只读、LuCI/feeds/FXS/无线；每机型保留兼容 ID，不将一机型配置覆盖其他设备。 |
+
+## 6. 收尾计划与退出标准
+
+不设虚假完成时间，不无限扩张扫描范围。建议两轮集中静态审查，而非每次新增随机 Bug。
+
+- 第一轮：R01–R04、R06–R08；只提交能证明的必要修复。找不到硬件证据的项目记录 DEFERRED/BLOCKED，不能冒险修改寄存器行为。
+- 第二轮：R05、R09–R11，并交叉复查第一轮及历史修改；检查 patch apply、静态调用关系、配置和 profile。若环境无法执行 patch apply，要显式保留 blocker，由本地准备阶段验证。
+- 冻结门槛：没有已确认且未处理的 P0 软件缺陷；所有 P0 候选有结论；已知 blocker 与风险列清；补丁实际应用通过或明确由构建前置准备阶段验证；记录候选 SHA 与可回退 SHA。用户确认后才统一构建。
+- 构建：同一冻结 SHA，一次明确的构建计划；先默认 TYFZA1 2.5G、PT1500 H10 2.5G、PT1570 H10 CU 2.5G；其余五个 profile 单独记录，不宣称未编译机型通过。保留构建日志、manifest、sha256sums、profiles.json 和可回退镜像。编译失败只修真实失败原因再重试，不边扫边反复构建。
+- 实机：须用户批准刷机；先确认恢复手段。逐机型启动、管理访问、PON 注册/OMCI、LAN/WAN、IPv4/IPv6、VLAN/PPPoE、Wi-Fi、FE/PE/QoS、温度/日志、重启和回退；FXS/USB 按设备存在性验证。禁止写 factory/EEPROM/OTP。TYFZA1 TX fault 未消失前不得宣称 PON 问题解决。
+- 最终发布：有对应 SHA、机型和日志的 BUILD_PASS/RUNTIME_PASS；对未测试机型标 UNKNOWN。master 合并需用户批准，注意 master push 会触发构建，避免重复派发。
+
+## 7. 续接规则（每次修改必填）
+
+下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
+
+每次修复追加记录：日期、Bug ID（下一编号 DRV-099；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+
+回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
+
+### 后续日志模板
+
+| 日期 / 批次 | ID / 优先级 | 证据与变更 | commit / parent | 验证与影响 | 回退 / 下一步 |
+|---|---|---|---|---|---|
+| YYYY-MM-DD | DRV-099 / 待定 | 待确认 | 待提交 | NOT_TESTED | 待定 |
+
+当前下一步：R01 FE Tunnel 回滚及资源生命周期交叉审查，再 R02 Wi-Fi/DMA。不要开始编译。
