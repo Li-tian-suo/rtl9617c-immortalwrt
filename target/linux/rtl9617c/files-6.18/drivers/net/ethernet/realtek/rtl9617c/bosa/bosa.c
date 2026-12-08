@@ -263,6 +263,8 @@ static int rtl_bosa_calibration_required(const struct rtl_bosa_profile *profile,
 			end = (size_t)op->offset + 1;
 			break;
 		case RTL_BOSA_CAL_RANGE:
+			if (op->last < op->first)
+				return -EINVAL;
 			end = (size_t)op->offset + op->last - op->first + 1;
 			break;
 		default:
@@ -455,6 +457,13 @@ static int rtl_bosa_configure(struct rtl_bosa *bosa)
 	ret = rtl_bosa_read(bosa, 0x6e, &tx);
 	if (!ret && tx & BIT(6))
 		ret = -EIO;
+
+restore:
+	restore = rtl_bosa_write(bosa, 0x7f, page);
+	if (restore)
+		dev_warn(&bosa->client->dev, "BOSA page restore failed: %d\n", restore);
+	if (!ret)
+		ret = restore;
 	if (!ret) {
 		bosa->configured = true;
 		dev_info(&bosa->client->dev,
@@ -462,10 +471,6 @@ static int rtl_bosa_configure(struct rtl_bosa *bosa)
 			 bosa->profile->name, bosa->eeprom,
 			 rtl_bosa_calibration_name(bosa->calibration), bosa->writes);
 	}
-restore:
-	restore = rtl_bosa_write(bosa, 0x7f, page);
-	if (!ret)
-		ret = restore;
 unlock:
 	if (ret)
 		bosa->configured = false;

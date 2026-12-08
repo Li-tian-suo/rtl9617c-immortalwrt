@@ -136,9 +136,10 @@ void rtl_pon_xgpon_health(struct work_struct *work)
 		goto reschedule;
 	state = readl(pon->mac + RTL_XGTC_4D30) & 7;
 	if (pon->xgpon_restore_pending) {
-		if (state < 3) {
+		if (state != 3) {
+			/* Require a fresh O5 interval before reopening business queues. */
 			pon->xgpon_restore_at = 0;
-		} else if (!pon->xgpon_restore_at && state == 3) {
+		} else if (!pon->xgpon_restore_at) {
 			for (unsigned int i = 1; i < 32; i++) {
 				u32 word = pon->xgpon_restore_tcont[i];
 

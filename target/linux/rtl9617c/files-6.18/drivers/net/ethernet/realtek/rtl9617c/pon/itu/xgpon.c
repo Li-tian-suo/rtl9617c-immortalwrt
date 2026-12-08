@@ -185,7 +185,7 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
 		goto unlock;
 	}
 	if (!pon->mac_prepared || !pon->puc_configured || !pon->pdc_configured ||
-	    !netif_running(pon->omci_device)) {
+	    !pon->omci_device || !netif_running(pon->omci_device)) {
 		ret = -EAGAIN;
 		goto unlock;
 	}
@@ -337,6 +337,7 @@ void rtl_pon_xgpon_irq(struct rtl9617c_pon *pon)
 	for (i = 0; i < count; i++) {
 		const u8 *packet = packets[i];
 
+		ret = 0;
 		if (status[order[i]] & BIT(15)) {
 			pon->ploam_mic_errors++;
 			continue;
