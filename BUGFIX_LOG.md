@@ -110,7 +110,7 @@
 
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
-每次修复追加记录：日期、Bug ID（下一编号 DRV-136；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
+每次修复追加记录：日期、Bug ID（下一编号 DRV-138；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。
 
 回退：优先对明确有问题的提交使用 git revert（相互依赖的提交按逆序，先检查后续依赖），保留历史；不要默认 force push 或 reset master。开发分支基线 `e10572345a99b790f647e164078768130bc0b64e` 是代码回退点，不是已验证固件。历史最后已知成功构建 47488864821 / ddb0a01c0203a8b81a0faa753c8dddc29fd4d3bf 来自前期记录，本次未重新验证其产物是否仍可获取。
 
@@ -271,3 +271,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - NAPT6 reload：enable_locked 失败可能使 FE 保持 disabled，setter 恢复参数值并不等于恢复硬件；目前保留失败后禁用策略，不能在未确认 restore 成功时强行重新开启。destroy 忽略 disable/restore 错误后的 DMA 静止保证留 R10 P0。
 - Bridge：已读 fe_bridge.c 的 FDB refresh 两个调用点，均在 worker 的 RTNL 区间，过期删除使用 cookie+gen 匹配；未发现这两个调用点缺 RTNL。FDB 更新与 MAC 漂移竞争尚待实机验证。debugfs 使用正常 debugfs_create_file，destroy 先 remove_recursive 再释放 manager；未发现该入口的确定性 UAF。
 - MIB clear-on-read 采样语义仍缺硬件证据，暂不猜测修改。R09 剩余重点为 MIB 与 FE 失败恢复；下一编号 DRV-136，随后 R10/R11。不编译、不刷机、不合并 master。
+
+### 2026-12-08 R09 收尾：FE 错误可观测性及硬件阻塞项
+
+- DRV-136（P1，CODE_CHANGED）：rtl_fe_enable_locked 原先忽略 prepare 失败后的 restore 错误。现在同时记录原始错误与回滚错误，保留原始返回值。提交 73b38d5，parent cf9f369。
+- DRV-137（P0 风险的诊断改进，CODE_CHANGED）：rtl_fe_destroy 原先丢弃 disable 返回值；现在输出明确的硬件未确认静止告警。提交 1e30888，parent 73b38d5。此项仅修复错误静默，不是 DMA 安全修复，仍存在释放风险。
+- R09 MIB：已知 clear-on-read 路径的多次读取与失败损失须依赖实际寄存器语义确认；不猜测更改，DEFERRED。FE disable 即使有流删除失败仍执行 restore，可能令 cleanup retry 访问已恢复的表；改变顺序亦可能影响硬件停止契约，列为 R10 P0 待解决，不视为已修复。destroy DMA 静止同属未解决风险。
+- R09 静态审查阶段收尾（不是验收），未消除上述 blocker。下一步 R10 历史回归，优先核对 FE 所有权、NI/WFO DMA 和错误退出调用链；下一确认编号 DRV-138。两个提交仅诊断变更，可独立 revert，均未编译、未刷机、不合并 master。
