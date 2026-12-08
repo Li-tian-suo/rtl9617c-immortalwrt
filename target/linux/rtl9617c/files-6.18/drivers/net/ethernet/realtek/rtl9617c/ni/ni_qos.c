@@ -618,7 +618,6 @@ static int qos_setup_tbf(struct rtl9617c_ni_port *port,
 	case TC_TBF_DESTROY:
 		if (qos_st.tbf_handle[port->id] != tbf->handle)
 			break;
-		qos_st.tbf_handle[port->id] = 0;
 		ret = l2te_port_shaper_set_locked(ni, port->id, false, 0, 0);
 		if (ni_port_uses_lan_dq(ni, port->id))
 			ret_l3 = l3te_port_shaper_set_locked(ni,
@@ -626,6 +625,8 @@ static int qos_setup_tbf(struct rtl9617c_ni_port *port,
 							     false, 0, 0);
 		if (!ret)
 			ret = ret_l3;
+		if (!ret)
+			qos_st.tbf_handle[port->id] = 0;
 		break;
 	default:
 		ret = -EOPNOTSUPP;
@@ -741,7 +742,7 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 {
 	const struct flow_action_entry *act;
 	u64 cir_kbps, pir_kbps, burst_bytes;
-	int i;
+	int i, ret;
 
 	if (port->id >= NI_MAX_PORT_SLOTS)
 		return -EOPNOTSUPP;
@@ -749,10 +750,13 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 	if (f->command == FLOW_CLS_DESTROY) {
 		if (qos_st.police_active[port->id] &&
 		    qos_st.police_cookie[port->id] == f->cookie) {
-			qos_st.police_active[port->id] = false;
-			qos_st.police_cookie[port->id] = 0;
-			return l2te_port_policer_set(port->ni, port->id, false,
-						     0, 0, 0);
+			ret = l2te_port_policer_set(port->ni, port->id, false,
+						   0, 0, 0);
+			if (!ret) {
+				qos_st.police_active[port->id] = false;
+				qos_st.police_cookie[port->id] = 0;
+			}
+			return ret;
 		}
 		return 0;
 	}
@@ -771,11 +775,14 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 		burst_bytes = div_u64(act->police.rate_bytes_ps *
 				      PSCHED_NS2TICKS(act->police.burst),
 				      PSCHED_TICKS_PER_SEC);
-		qos_st.police_cookie[port->id] = f->cookie;
-		qos_st.police_active[port->id] = true;
-		return l2te_port_policer_set(port->ni, port->id, true,
-					     cir_kbps, pir_kbps,
-					     (u32)burst_bytes);
+		ret = l2te_port_policer_set(port->ni, port->id, true,
+					   cir_kbps, pir_kbps,
+					   (u32)burst_bytes);
+		if (!ret) {
+			qos_st.police_cookie[port->id] = f->cookie;
+			qos_st.police_active[port->id] = true;
+		}
+		return ret;
 	}
 
 	return -EOPNOTSUPP;

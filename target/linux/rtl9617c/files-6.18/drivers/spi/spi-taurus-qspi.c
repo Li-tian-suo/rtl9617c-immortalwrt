@@ -172,6 +172,11 @@ static int taurus_qspi_exec_op(struct spi_mem *mem,
 	u32 type;
 	int ret;
 
+	if (op->data.nbytes > TAURUS_QSPI_MAX_DATA)
+		return -EMSGSIZE;
+	ret = taurus_qspi_wait(qspi);
+	if (ret)
+		return ret;
 	if (op->data.nbytes)
 		return taurus_qspi_data(qspi, op);
 

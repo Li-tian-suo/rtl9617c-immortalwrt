@@ -177,9 +177,11 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
 	if (!msg || drv_data->state == TAURUS_I2C_STATE_IDLE)
 		return;
 
-	if ((drv_data->bytes_left != 0) &&
-	    ((drv_data->ack & TAURUS_BIW_ACK_ACK_OUT) ||
-	     (drv_data->ack & TAURUS_BIW_ACK_AL))) {
+	if ((drv_data->ack & TAURUS_BIW_ACK_AL) ||
+	    ((drv_data->ack & TAURUS_BIW_ACK_ACK_OUT) &&
+	     (drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_ADDR_1_ACK ||
+	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK ||
+	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK))) {
 		if (drv_data->ack & TAURUS_BIW_ACK_AL)
 			drv_data->rc = -EAGAIN;
 		else
@@ -364,6 +366,10 @@ static void taurus_i2c_wait_for_completion(struct taurus_i2c_data *drv_data)
 
 	if (!time_left) {
 		spin_lock_irqsave(&drv_data->lock, flags);
+		if (!drv_data->block) {
+			spin_unlock_irqrestore(&drv_data->lock, flags);
+			return;
+		}
 		taurus_wr_reg(drv_data, TAURUS_BIW_IE0, 0);
 		taurus_dump_regs(drv_data);
 		drv_data->rc = -ETIMEDOUT;
@@ -572,6 +578,9 @@ static int taurus_i2c_of_config(struct taurus_i2c_data *drv_data,
 		drv_data->bus_freq = TAURUS_I2C_DEFAULT_BUS_FREQ;
 	else
 		drv_data->bus_freq = bus_freq;
+	if (!drv_data->bus_freq || drv_data->bus_freq > drv_data->ref_freq / 5 ||
+	    drv_data->ref_freq / (5 * drv_data->bus_freq) > 65536U)
+		return -EINVAL;
 	if ((drv_data->bus_freq != TAURUS_I2C_DEFAULT_BUS_FREQ) &&
 	    (drv_data->bus_freq != TAURUS_I2C_FM_BUS_FREQ) &&
 	    (drv_data->bus_freq != TAURUS_I2C_HSM_BUS_FREQ))
@@ -619,8 +628,11 @@ static int taurus_i2c_probe(struct platform_device *pd)
 	drv_data->state = TAURUS_I2C_STATE_INVALID;
 
 	drv_data->clk = devm_clk_get(&pd->dev, NULL);
-	if (!IS_ERR(drv_data->clk))
-		clk_prepare_enable(drv_data->clk);
+	if (IS_ERR(drv_data->clk))
+		return dev_err_probe(&pd->dev, PTR_ERR(drv_data->clk), "failed to get I2C clock\n");
+	rc = clk_prepare_enable(drv_data->clk);
+	if (rc)
+		return dev_err_probe(&pd->dev, rc, "failed to enable I2C clock\n");
 
 	rc = taurus_i2c_of_config(drv_data, &pd->dev);
 	if (rc)
