@@ -48,21 +48,31 @@ fit_release_dev() {
 	local name="${dev#/dev/}"
 	local tries=0
 
-	[ -e "$dev" ] || return 0
-	fitblk "$dev"
+	[ -e "$dev" -o -d "/sys/block/$name" ] || return 0
+	if [ -e "$dev" ]; then
+		fitblk "$dev" || {
+			[ -e "$dev" -o -d "/sys/block/$name" ] || return 0
+			return 1
+		}
+	fi
 	# FITBLK_RELEASE schedules remove_work asynchronously in the kernel;
 	# wait until the gendisk is actually gone so ubiblock -r will not EBUSY.
 	while [ -e "$dev" -o -d "/sys/block/$name" ] && [ "$tries" -lt 10 ]; do
 		sleep 1
 		tries=$((tries + 1))
 	done
+	if [ -e "$dev" -o -d "/sys/block/$name" ]; then
+		echo "FIT device $dev did not release" >&2
+		return 1
+	fi
+	return 0
 }
 
 fit_do_upgrade() {
 	export_fitblk_bootdev
 	[ -n "$CI_METHOD" ] || return 1
-	fit_release_dev /dev/fit0
-	fit_release_dev /dev/fitrw
+	fit_release_dev /dev/fit0 || [ "${CI_UBI_NO_FORMAT:-0}" != 1 ] || return 1
+	fit_release_dev /dev/fitrw || [ "${CI_UBI_NO_FORMAT:-0}" != 1 ] || return 1
 
 	case "$CI_METHOD" in
 	emmc)
