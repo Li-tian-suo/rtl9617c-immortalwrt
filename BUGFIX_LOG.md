@@ -339,3 +339,11 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-149（P1，CODE_CHANGED）：WDT 延迟乘法使用 u64，在现有字段容量内限幅，拒绝超出 u32 的 clock rate，保留原有编码；提交 1eb0475，parent 990bfb3。待实机核对延迟编码及 DT 参数。
 - DRV-150（P1，CODE_CHANGED）：校验 WDT 主资源/复位资源/可选资源长度与对齐，传播 reset routing regmap 错误，在停止运行计数器之前检查 routing，set_timeout 失败恢复旧软件 timeout，probe 检查 start 返回；提交 7173316，parent 1eb0475。保持寄存器配置值，routing 顺序调整需实机验证。两项可逆序 revert。
 - R10 静态回归主体收束；尚有 FE restore/retry 与 WFO DMA idle P0、Crypto SRST DMA/PE 契约、PON TX、I2C STOP/BUSY、SerDes shared-lane/错误传播、WDT 硬件语义等阻塞，未关闭。全量 kernel prepare、Kconfig/Makefile 实际验证及编译未执行。R11 八板 DTS/profile 检查为下一阶段，下一编号 DRV-151。未编译、未刷机、不合并 master。
+
+### 2026-12-09 R11 第一至五批：八板配置与 FIT 升级保护
+
+- 八个 profile/DTS 均存在，SUPPORTED_DEVICES 与 DTS 首个 compatible、platform.sh/02_network 白名单匹配。PON/PE 八板、Wi-Fi 六板、FXS 五板按原配置保留。
+- DRV-151（P2，CODE_CHANGED）：config-6.18 修正 REALTEK_TAURUS_PER_IRQ 为 REALTEK_TAURUS_PERI_IRQ，与 Kconfig 一致；提交 6d33224。
+- 七份有效板级分区布局（PT1500 两板共享 DTSI）一致，boot/env/env2/static_conf 保留只读，ubi_device 起点 0x340000，长度 0xf5c0000，已定义分区未见重叠；所有板 rootdisk 指向 UBI fit，factory 为同分区独立卷。校准区偏移保持原样，未核对实际芯片容量和 factory 内容。
+- DRV-152（P0，CODE_CHANGED）：通用 nand_attach_ubi 在 attach 失败后原会尝试 ubiformat，可能丢失同一 UBI 中 factory。增加默认关闭的 CI_UBI_NO_FORMAT=1 opt-in（54487aa）；RTL9617C platform_do_upgrade 重新执行 FIT 检查、清理可选卷覆盖变量、验证 CI_METHOD=ubi/CI_UBIPART=ubi_device/CI_KERNPART=fit，启用 no-format 并固定 CI_ROOTPART=rootfs（2fb52b1）。保持正常 FIT 更新逻辑；两个提交应成对保留，回退逆序。此保护只针对该 sysupgrade 路径，不是所有写入途径的保证；fit_release_dev 超时返回处理及 UBI 更新失败恢复尚未验证。未执行实际升级或 shell 测试。
+- 下一编号 DRV-153；下一阶段完成 NVMEM 引用、PON 板级差异与候选冻结检查。未编译、未刷机、不合并 master、不写 factory/OTP/EEPROM。
