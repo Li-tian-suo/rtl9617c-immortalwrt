@@ -347,3 +347,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 七份有效板级分区布局（PT1500 两板共享 DTSI）一致，boot/env/env2/static_conf 保留只读，ubi_device 起点 0x340000，长度 0xf5c0000，已定义分区未见重叠；所有板 rootdisk 指向 UBI fit，factory 为同分区独立卷。校准区偏移保持原样，未核对实际芯片容量和 factory 内容。
 - DRV-152（P0，CODE_CHANGED）：通用 nand_attach_ubi 在 attach 失败后原会尝试 ubiformat，可能丢失同一 UBI 中 factory。增加默认关闭的 CI_UBI_NO_FORMAT=1 opt-in（54487aa）；RTL9617C platform_do_upgrade 重新执行 FIT 检查、清理可选卷覆盖变量、验证 CI_METHOD=ubi/CI_UBIPART=ubi_device/CI_KERNPART=fit，启用 no-format 并固定 CI_ROOTPART=rootfs（2fb52b1）。保持正常 FIT 更新逻辑；两个提交应成对保留，回退逆序。此保护只针对该 sysupgrade 路径，不是所有写入途径的保证；fit_release_dev 超时返回处理及 UBI 更新失败恢复尚未验证。未执行实际升级或 shell 测试。
 - 下一编号 DRV-153；下一阶段完成 NVMEM 引用、PON 板级差异与候选冻结检查。未编译、未刷机、不合并 master、不写 factory/OTP/EEPROM。
+
+### R11 第六批：FIT 释放失败保护（续）
+
+- DRV-153（P1，CODE_CHANGED）：fit_release_dev 检查 ioctl 返回和 dev/sysfs 节点，十次等待后仍存在则返回失败；DRv-152 的 CI_UBI_NO_FORMAT=1 模式下 fit_do_upgrade 任一释放失败即停止，其他平台继续保持原调用方行为。提交 25b70b3，parent bbd87e8；可独立 revert。实际回读确认代码。
+- 本地 sh 模拟：手工提取修复后的两个函数并将设备路径替换为临时文件、fitblk/nand_do_upgrade/sleep 替换为桩；7/7 PASS（不存在、成功、ioctl失败、失败但节点已消失、超时、仅sysfs残留、旧平台非严格模式）。此为控制流模拟，未测试实际 ioctl、完整 DRV-152 attach 路径、BusyBox 或实机 UBI。没有执行真实 NAND 操作。
+- 下一编号 DRV-154；NVMEM 引用和 PON 板级差异待核对。未编译、未刷机、不合并 master、不写 factory/OTP/EEPROM。
