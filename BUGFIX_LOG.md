@@ -360,3 +360,11 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 本轮实际执行本地 sh 转录函数模拟：DRV-153 8/8（含 fitrw 失败），DRV-152 nand_attach_ubi 5/5（已挂载、挂载成功、严格模式失败、分区不存在、非严格原行为）。测试为临时文件/桩，无真实设备写入。首轮 FIT 测试框架条件运算符优先级错误，修正框架后通过；上轮 7/7 记录缺少可核实执行证据，以本轮 8/8 为准。未覆盖完整 platform/BusyBox/实机。
 - DRV-154（P1，CODE_CHANGED）：platform_do_upgrade 清除 CI_KERNPART/CI_UBIPART 残留值，验证 rootdisk 解析后直接调用 fit_release_dev 两次及 nand_do_upgrade，避免 fit_do_upgrade 二次解析覆盖已验证目标。提交 7841a1c，parent 299bd45。依赖 DRV-152/153；待整合 shell 验证，不执行真实 NAND。
 - R11 板级静态主体收束，下一编号 DRV-155。仍需最终 diff/候选冻结检查、全量 kernel prepare、实际 DTB 编译/升级保护验证；此前 FE/WFO P0 与硬件语义阻塞保留。未编译、未刷机、不合并 master、不写 factory/OTP/EEPROM。
+
+### 2026-12-10 R11 最终收束与 R12 编译候选冻结
+
+- STATUS: R11_STATIC_COMPLETE_WITH_BLOCKERS；BUILD_NOT_RUN；RUNTIME_NOT_RUN；FLASH_NOT_APPROVED。固定代码/测试候选 df9ffa05163dcdac8e8b3de856e91cd1d0ebe908，回退参考基线 e10572345a99b790f647e164078768130bc0b64e。最终文档提交不改变候选代码，不新建分支、不合并 master。
+- 本轮在容器真实执行测试，新增 scripts/rtl9617c-upgrade-guard-test.sh（df9ffa0，blob 32f1d7356770092b17edbc89e78761a19b0d8c24 与本地实际运行文件一致）。platform.sh 与 fit.sh 转录的本地 Git blob hash 分别为 3eb5f3c8d4f78958e8ce81fa98eeba99ddf8262b、1a6b88b39c77d7111cd84eeb9a1a9e135bf10bef，与固定源一致；nand_attach_ubi 使用回读片段，未核验整个 nand.sh blob 的本地副本。dash 与 BusyBox ash 各 30/30：8 个正常 profile、10 个拒绝分支（不支持机型、错误镜像、6 个无效/缺失目标、2 个释放失败），7 个 FIT release 底层、5 个 NAND attach 控制流。首次测试框架 set -e 未正确捕获预期失败，改用 if 后全部通过。仅模拟测试、非真实 UBI/ioctl/FIT 签名验证；以本轮实际执行证据为准，不将此前未能独立核实的 7/7 或 13/13 作为额外覆盖。运行：从仓库根目录 sh scripts/rtl9617c-upgrade-guard-test.sh；busybox ash scripts/rtl9617c-upgrade-guard-test.sh。
+- 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
+- R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
+- R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
