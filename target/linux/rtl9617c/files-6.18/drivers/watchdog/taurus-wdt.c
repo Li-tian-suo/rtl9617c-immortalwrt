@@ -157,7 +157,8 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
 	unsigned long flags;
 	unsigned int data = 0;
 	u32 count, ctrl;
-	unsigned int clock_rate, delay_cycle;
+	unsigned long clock_rate;
+	u64 delay_cycle;
 
 	count = high_resolution ? wdd->timeout * 1000U : wdd->timeout;
 	clock_rate = wdt->clk_rate;
@@ -189,7 +190,10 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
 		unsigned int delay_ext2 = 0, tmp;
 
 		if (wdt->delay_type == 1) {
-			delay_cycle = wdt->delay_reset * (clock_rate / 1000);
+			delay_cycle = (u64)wdt->delay_reset * (clock_rate / 1000);
+			delay_cycle = min_t(u64, delay_cycle,
+					    wdt->regs_size >= TAURUS_WDT_TST + sizeof(u32) ?
+					    U32_MAX : TAURUS_WDT_CTRL_MAX_DELAY);
 			data |= (delay_cycle & TAURUS_WDT_CTRL_MAX_DELAY) <<
 				TAURUS_WDT_CTRL_DELAY_SHIFT;
 			if (delay_cycle >> TAURUS_WDT_TST_DELAY_EX_SHIFT)
@@ -210,7 +214,7 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
 				taurus_wdt_writereg(wdt, TAURUS_WDT_TST, tmp);
 			}
 		} else {
-			delay_cycle = wdt->delay_reset * (clock_rate / 16000);
+			delay_cycle = (u64)wdt->delay_reset * (clock_rate / 16000);
 			if (delay_cycle >= TAURUS_WDT_CTRL_MAX_DELAY)
 				delay_cycle = TAURUS_WDT_CTRL_MAX_DELAY;
 			data |= delay_cycle << TAURUS_WDT_CTRL_DELAY_SHIFT;
@@ -389,7 +393,7 @@ static int taurus_wdt_probe(struct platform_device *pdev)
 		return PTR_ERR(wdt->clk);
 
 	clock_f = clk_get_rate(wdt->clk);
-	if (clock_f < 1000)
+	if (clock_f < 1000 || clock_f > U32_MAX)
 		return dev_err_probe(&pdev->dev, -EINVAL, "invalid watchdog clock rate\n");
 	wdt->clk_rate = clock_f;
 	wdt->prescaler = clock_f / 1000 - 1;
