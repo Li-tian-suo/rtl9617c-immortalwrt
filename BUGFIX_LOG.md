@@ -332,3 +332,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-148（P1，CODE_CHANGED）：phy-taurus-lane.c probe 原先未检查 control/power 资源是否至少容纳 u32、是否对齐，也未检查 S3 SGMII 固定 PCS_CONTROL 偏移是否在 control 资源中。统一获取两资源并校验，fallback 保持各自映射，S3 SGMII 额外校验最高固定偏移。提交 892baeb，parent 613cb4b；不修改寄存器配置值。待八板 DTS 兼容检查及编译，独立可 revert。
 - SerDes 已复核 lane ID、重复 ID、DT serdes-cfg、映射失败先于供电、mutex；regmap 错误传播与共享 lane 互斥/回滚仍待硬件契约，不宣称上电通过。WDT delay arithmetic 与 routing 错误传播仍未完成，不修改硬件复位参数。
 - 基线比较在本轮前为 ahead=62, behind=0；已定位合并补丁 300/305/314/317/402/650/660/700 及 654–657 修改，尚未重新执行全量 apply。下一编号 DRV-149，转入最终补丁/差异核对，WDT 遗留单独核查。未编译、未刷机、不合并 master。
+
+### 2026-12-09 R10 第十/十一批：补丁结构与 WDT 收尾
+
+- 复核 12 个变更后的目标补丁（300/305/314/317/402/650/654/655/656/657/660/700），151 个 hunk 的 old/new 行数一致，无结构错误。仅行数验证，不是全量 kernel patch apply 或 Kconfig/Makefile 编译验证；其余未变化补丁不在本轮计数内。
+- DRV-149（P1，CODE_CHANGED）：WDT 延迟乘法使用 u64，在现有字段容量内限幅，拒绝超出 u32 的 clock rate，保留原有编码；提交 1eb0475，parent 990bfb3。待实机核对延迟编码及 DT 参数。
+- DRV-150（P1，CODE_CHANGED）：校验 WDT 主资源/复位资源/可选资源长度与对齐，传播 reset routing regmap 错误，在停止运行计数器之前检查 routing，set_timeout 失败恢复旧软件 timeout，probe 检查 start 返回；提交 7173316，parent 1eb0475。保持寄存器配置值，routing 顺序调整需实机验证。两项可逆序 revert。
+- R10 静态回归主体收束；尚有 FE restore/retry 与 WFO DMA idle P0、Crypto SRST DMA/PE 契约、PON TX、I2C STOP/BUSY、SerDes shared-lane/错误传播、WDT 硬件语义等阻塞，未关闭。全量 kernel prepare、Kconfig/Makefile 实际验证及编译未执行。R11 八板 DTS/profile 检查为下一阶段，下一编号 DRV-151。未编译、未刷机、不合并 master。
