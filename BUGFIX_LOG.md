@@ -353,3 +353,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - DRV-153（P1，CODE_CHANGED）：fit_release_dev 检查 ioctl 返回和 dev/sysfs 节点，十次等待后仍存在则返回失败；DRv-152 的 CI_UBI_NO_FORMAT=1 模式下 fit_do_upgrade 任一释放失败即停止，其他平台继续保持原调用方行为。提交 25b70b3，parent bbd87e8；可独立 revert。实际回读确认代码。
 - 本地 sh 模拟：手工提取修复后的两个函数并将设备路径替换为临时文件、fitblk/nand_do_upgrade/sleep 替换为桩；7/7 PASS（不存在、成功、ioctl失败、失败但节点已消失、超时、仅sysfs残留、旧平台非严格模式）。此为控制流模拟，未测试实际 ioctl、完整 DRV-152 attach 路径、BusyBox 或实机 UBI。没有执行真实 NAND 操作。
 - 下一编号 DRV-154；NVMEM 引用和 PON 板级差异待核对。未编译、未刷机、不合并 master、不写 factory/OTP/EEPROM。
+
+### R11 第七批：板级引用检查与升级目标固定
+
+- 8/8 profile 的 nvmem-cells 引用标签存在（源码扫描，含公共 DTSI，非 dtc/实际读取验证）；USB2 portmask=3、USB3 phymask=1 无板级覆盖；PON TX disable 均 GPIO bank0 15 高有效，burst-polarity/los-invert 均为 0，TYFZA1 2.5G 两版 UNI 为 4,2,1,0，其余六板为 3,2,1,0。保持 FPGA/ASIC 和校准差异，不据此宣称 PON TX 修复。
+- 本轮实际执行本地 sh 转录函数模拟：DRV-153 8/8（含 fitrw 失败），DRV-152 nand_attach_ubi 5/5（已挂载、挂载成功、严格模式失败、分区不存在、非严格原行为）。测试为临时文件/桩，无真实设备写入。首轮 FIT 测试框架条件运算符优先级错误，修正框架后通过；上轮 7/7 记录缺少可核实执行证据，以本轮 8/8 为准。未覆盖完整 platform/BusyBox/实机。
+- DRV-154（P1，CODE_CHANGED）：platform_do_upgrade 清除 CI_KERNPART/CI_UBIPART 残留值，验证 rootdisk 解析后直接调用 fit_release_dev 两次及 nand_do_upgrade，避免 fit_do_upgrade 二次解析覆盖已验证目标。提交 7841a1c，parent 299bd45。依赖 DRV-152/153；待整合 shell 验证，不执行真实 NAND。
+- R11 板级静态主体收束，下一编号 DRV-155。仍需最终 diff/候选冻结检查、全量 kernel prepare、实际 DTB 编译/升级保护验证；此前 FE/WFO P0 与硬件语义阻塞保留。未编译、未刷机、不合并 master、不写 factory/OTP/EEPROM。
