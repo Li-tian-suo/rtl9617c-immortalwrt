@@ -108,6 +108,10 @@
 
 ## 7. 续接规则（每次修改必填）
 
+### 2026-12-12 board profile audit
+
+静态审查从 `target/linux/rtl9617c/image/Makefile` 自动识别出 8 个 profile，且每个均有对应 DTS 和独立 `SUPPORTED_DEVICES`。TYFZA1 四个变体均保留 FXS 包集，PT1500-H10/H01 与 PT1570 变体未发现交叉覆盖。仓库现状没有第九个 profile，未凭空添加机型或硬件参数。新增 `scripts/rtl9617c-profile-consistency.sh` 检查 profile、DTS、board ID 及 TYFZA1 FXS 配置。未编译、未刷机。该批次未确认需要改动 DTS、分区、factory、时钟或 PHY 行为。
+
 下一次读取本文件 + GitHub 当前分支 HEAD + compare，先检查 R01，不重复已完成的泛扫。继续使用 `dev/rtl9617c-bugfix`；不要在 master 上逐次提交驱动修复。
 
 每次修复追加记录：日期、Bug ID（下一编号 DRV-144；只有确认缺陷才分配）、优先级、涉及文件/函数、根因证据、最小变更、前后 commit SHA、静态/编译/实机状态、影响机型、风险、回退方式。合并整理提交单独记录，不计为新增 Bug。更新第 5 节对应待办与下一步。

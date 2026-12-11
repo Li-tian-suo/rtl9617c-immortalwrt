@@ -4,6 +4,9 @@ Native Linux 6.18 OpenWrt / ImmortalWrt target support for the Realtek RTL9617C 
 
 ## Supported Devices
 
+The image recipe currently declares eight profiles. This inventory is generated
+from `image/Makefile`; no ninth RTL9617C profile is present at this baseline.
+
 | Profile | Board | LAN / Optical | Wireless | FXS / FTTR |
 | --- | --- | --- | --- | --- |
 | `youhua_pt1500_h10_2p5g` | Youhua PT1500-H10 2.5G | 1× 2.5G + 3× GE, 10G PON | — | Native ARM64 FXS (Le964x) |
