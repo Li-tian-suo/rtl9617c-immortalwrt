@@ -45,7 +45,7 @@ run() (
  printf 'PASS %s %s %s %s\n' "$BOARD" "$IMAGE" "$TARGET" "$RELEASE_FAIL"
 )
 set -e
-for b in youhua,pt1500-h10-2p5g youhua,pt1500-h01-2p5g youhua,pt1570-h10-cu-2p5g youhua,pt1570-r10-4ge tianyi,tyfza1-2p5g tianyi,tyfza1-4ge tianyi,tyfza1-2p5g-asic tianyi,tyfza1-4ge-asic; do run "$b" valid correct '' pass; done
+for b in youhua,pt1500-h10-2p5g youhua,pt1500-h01-2p5g youhua,pt1570-h10-cu-2p5g youhua,pt1570-r10-4ge tianyi,tyfza1-2p5g tianyi,tyfza1-4ge tianyi,tyfza1-2p5g-asic tianyi,tyfza1-4ge-asic tianyi,tyfca1-2p5g; do run "$b" valid correct '' pass; done
 b=tianyi,tyfza1-2p5g
 run unsupported valid correct '' fail
 run "$b" invalid correct '' fail
@@ -100,4 +100,4 @@ runnand fail 1 1 0
 runnand missing 1 1 0
 runnand legacy 0 0 1
 )
-printf "PASS all 30 upgrade guard scenarios\n"
+printf "PASS all 31 upgrade guard scenarios\n"
