@@ -236,12 +236,20 @@ jobs:
           mapfile -t profiles < <(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config)
           test "${#profiles[@]}" -gt 0
           cd bin/targets/rtl9617c/generic
+          shopt -s nullglob
           for profile in "${profiles[@]}"; do
-            if ! compgen -G "*-${profile}-*-sysupgrade.itb" >/dev/null; then
-              echo "::error::Missing sysupgrade image for $profile"
+            upgrades=( *-"${profile}"-squashfs-sysupgrade.itb )
+            recoveries=( *-"${profile}"-initramfs-recovery.itb )
+            if [ "${#upgrades[@]}" -ne 1 ] || [ "${#recoveries[@]}" -ne 1 ]; then
+              echo "::error::Expected exactly one sysupgrade and one recovery image for $profile"
+              exit 1
+            fi
+            if [ ! -s "${upgrades[0]}" ] || [ ! -s "${recoveries[0]}" ]; then
+              echo "::error::Empty firmware image for $profile"
               exit 1
             fi
           done
+          shopt -u nullglob
           mkdir -p "$GITHUB_WORKSPACE/artifact"
           for f in *.itb *.manifest sha256sums profiles.json; do
             [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/artifact/"
