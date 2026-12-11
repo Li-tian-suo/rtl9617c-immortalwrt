@@ -368,3 +368,29 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
 - R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
 - R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
+
+## 专项上游同步与补丁维护（2026-12-12）
+
+- 独立工作树：`C:/Users/Administrator/.codex/worktrees/upstream-sync/rtl9617c-immortalwrt`；分支 `codex/rtl9617c-upstream-maintenance`，基线 `origin/dev/rtl9617c-bugfix@4ff0c5d`。未合并 master，未启动云编译。
+- 远程：`origin` = `https://github.com/Li-tian-suo/rtl9617c-immortalwrt.git`。fork 来源为 Li-tian-suo 仓库；相关远程分支为 `dev/rtl9617c-bugfix`、`dev/rtl9617c-upstream-sync` 及备份分支。
+- 同步核实：历史已包含源码同步 `9bde4ee`、packages `1633aeb` 及其后续适配。目标补丁目录当前 14 个，历史记录的 33→27→20→17→14 与 R11.6 的 NAND/rtw89 整理均已落地。
+- 对 `dev/rtl9617c-upstream-sync` 相对基线的 19 个提交逐个检查。`git cherry` 全部标记为 `+`，但文件级差异显示其中代码提交已在 bugfix 分支以 DRV 适配版本存在，不能按原提交重复 cherry-pick。`git patch-id --stable` 未发现可直接重放的同补丁。
+
+### 采信矩阵
+
+| 上游提交组 | 结论 | 依据与处理 |
+|---|---|---|
+| `d840ce8`, `658d294`, `afb2500`, `1cb652b`, `66ba73e` | 已包含/需要适配 | WFO 导出、NI/clock/SerDes/MDIO 已由本分支适配，保留本地锁、资源检查与兼容层 |
+| `44c2a95`, `5fb3ada` | 已包含 | R11.6 NAND 与 rtw89 已整理为现有 14 补丁及 packages 变更，不重复合并 |
+| `6733b4b`, `89fa8b2`, `16a5d54`, `cd14832` | 已包含/机型专用 | feed ABI、WFO、TYFCA1/TYFZA1 DTS 已在基线，机型差异保留独立回滚点 |
+| `a17fb71` | 可直接合并但已包含 | dnsmasq/odhcpd 安全更新已进入基线，重复采信会制造重排 |
+| `dc19e15`, `e0ae861`, `2bf1261`, `f4c370f`, `218ac8a` | 文档/验证记录 | 不改变运行时源码，不作为代码 cherry-pick |
+| `c9bc6b8`, `04f0f46` | CI 专用 | 不影响目标固件源码，保留分支差异，不移植 |
+
+重点审查覆盖 PON/OMCI、Ethernet/FE、MDIO/HiSGMII、WFO/rtw89、SPI NAND/BBT、clock/SerDes、硬件转发及 Linux 6.18 API。未发现缺失依赖、重复符号或可证明安全的新增代码缺口。
+
+### 验证与回滚
+
+- 14 个目标补丁仍保持原顺序，未发现新增 fuzz/offset/reject；既有日志中的 151/155 hunk 行数检查结论保持不变。
+- 未执行完整 kernel tree `quilt`/`make target/linux/prepare`，因此不宣称 PATCH_APPLY_PASS、BUILD_PASS 或实机通过。
+- 本轮仅更新审计记录，无源码移植。回滚点为本提交，代码回滚点仍为 `4ff0c5d`；R11.6 NAND、rtw89 及机型 DTS 可按原提交独立逆序回退。
