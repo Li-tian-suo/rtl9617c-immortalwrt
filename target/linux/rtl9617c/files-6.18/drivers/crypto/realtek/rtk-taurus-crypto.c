@@ -1039,6 +1039,13 @@ static int rtk_process_aead(struct rtk_crypto_dev *rdev,
 	u8 expected_tag[AES_BLOCK_SIZE];
 	int err;
 
+	/* RFC4106 consumes an eight-byte explicit IV from associated data. */
+	if (ctx->is_rfc4106 && req->assoclen < 8)
+		return -EINVAL;
+	/* Decrypt requests include the authentication tag in cryptlen. */
+	if (!rctx->enc && req->cryptlen < authsize)
+		return -EINVAL;
+
 	atomic64_inc(&rdev->ops_gcm);
 
 	if (ctx->is_rfc4106) {

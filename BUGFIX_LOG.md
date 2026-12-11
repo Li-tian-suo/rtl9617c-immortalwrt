@@ -368,3 +368,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
 - R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
 - R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
+
+### 2026-12-12 R12：Crypto AEAD 长度边界修复
+
+- DRV-155（P1，CODE_CHANGED）：`rtk_process_aead()` 解密路径原先直接计算 `req->cryptlen - authsize`，当输入短于认证标签时发生无符号下溢，随后可能以超大长度读取 scatterlist 并提交 DMA。RFC4106 在 `assoclen < 8` 时也会对显式 IV 长度下溢。现在在任何 scatterlist 访问前拒绝这两类非法请求并返回 `-EINVAL`，不改变合法请求路径。提交待创建。
+- 静态验证：`git diff --check` 通过；确认 guard 位于长度计算和 `scatterwalk_map_and_copy()` 之前。未执行 kernel 编译、Crypto KAT 或实机 DMA/错误恢复测试。
+- 工具状态：本轮未发现可直接运行的完整目标内核构建环境；不伪造编译结果。Crypto DMA 停机契约、PE/SRST 所有权及其他硬件语义仍保留为 OPEN。
