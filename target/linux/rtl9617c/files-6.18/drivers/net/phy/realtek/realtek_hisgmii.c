@@ -70,9 +70,20 @@ int rtl8221b_hisgmii_match_phy_device(struct phy_device *phydev,
 	u32 id = phydev->is_c45 ? phydev->c45_ids.device_ids[MDIO_MMD_PMAPMD] :
 				  phydev->phy_id;
 
-	if ((id & RTL8221B_ID_MASK) != RTL8221B_ID)
+	if (!of_property_read_bool(phydev->mdio.dev.of_node, "realtek,hisgmii"))
 		return 0;
-	return of_property_read_bool(phydev->mdio.dev.of_node, "realtek,hisgmii");
+
+	/* Taurus MDIO may leave the cached C45 package ID unpopulated. */
+	if (id == U32_MAX && phydev->is_c45 && phydev->mdio.bus->read_c45) {
+		int hi = phy_read_mmd(phydev, MDIO_MMD_PMAPMD, MDIO_PKGID1);
+		int lo = phy_read_mmd(phydev, MDIO_MMD_PMAPMD, MDIO_PKGID2);
+
+		if (hi < 0 || lo < 0)
+			return 0;
+		id = ((u32)hi << 16) | (u32)lo;
+	}
+
+	return (id & RTL8221B_ID_MASK) == RTL8221B_ID;
 }
 
 int rtl8221b_hisgmii_probe(struct phy_device *phydev)
