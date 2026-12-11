@@ -368,3 +368,9 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
 - R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
 - R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
+
+### 2026-12-12 R12 无线专项静态审查（DRV-155）
+- 已按 `4ff0c5d` 基线审查 RTL9617C 本树内 Wi-Fi/NI/FE glue、WFO 接口头文件、rtw89 适配补丁、板级 DTS/profile 与 OpenWrt 无线配置入口。实际 WFO 驱动、固件包、LuCI/netifd 扩展位于锁定的 `rtl9617c-packages` feed，不在本仓库，无法把其未见源码当作已验证。
+- 确认接口风险：`rtl9617c_ni_wifi_radio_detach()` 忽略 VP stop 返回值，随后释放 uplink coherent DMA；调用方及硬件 idle 契约在外部 feed，现列为 BLOCKED/接口修复建议，未猜测修改公共 API，也未修改 FE/WFO。
+- 新增 `tools/rtl9617c-wifi-diagnose.sh` 只读实机诊断脚本（iw/ip/uci/logread/sysfs，自动脱敏 UCI key/password）及 `tools/rtl9617c-wifi-regress.sh` 最小静态回归脚本。脚本未在实机运行。
+- 状态：无线 glue 静态审查通过；脚本静态内容检查通过；未编译、未刷机、未进行实机或固件加载验证。未修改 EEPROM/factory/射频校准或发射限制。
