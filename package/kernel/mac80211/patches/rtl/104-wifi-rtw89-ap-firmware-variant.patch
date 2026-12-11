@@ -10,6 +10,17 @@ PHY capability queries, and Bluetooth coexistence.
 
 Signed-off-by: lyq1996 <lyq123233@163.com>
 
+Consolidated with 106-wifi-rtw89-clear-hisr0-on-ax-cpu-enable.patch; preserve the original patch description:
+
+Subject: [PATCH] wifi: rtw89: clear stale R_AX_HISR0 halt/wdt bits when enabling AX WCPU
+
+After a warm reboot without cutting AON power, R_AX_HISR0 can retain a
+latched B_AX_HALT_C2H_INT_EN or B_AX_WDT_TIMEOUT_INT_EN bit while
+R_AX_HALT_C2H_CTRL is cleared. Unmasking PCIe interrupts on the first
+interface start then triggers a spurious SER interrupt and 100ms
+timeout (-ETIMEDOUT / 0xffffff92). Clear R_AX_HISR0 alongside
+R_AX_HALT_C2H in rtw89_mac_enable_cpu_ax(), matching BE wcpu_on().
+
 Index: backports-7.2/drivers/net/wireless/realtek/rtw89/coex.c
 ===================================================================
 --- backports-7.2.orig/drivers/net/wireless/realtek/rtw89/coex.c
@@ -584,7 +595,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
 ===================================================================
 --- backports-7.2.orig/drivers/net/wireless/realtek/rtw89/mac.c
 +++ backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
-@@ -342,7 +342,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -342,7 +342,7 @@
  			   rtw89_read32(rtwdev, R_AX_WDE_ERR_FLAG_CFG_NUM1));
  		rtw89_info(rtwdev, "R_AX_PLE_ERR_FLAG_CFG=0x%08x\n",
  			   rtw89_read32(rtwdev, R_AX_PLE_ERR_FLAG_CFG_NUM1));
@@ -593,7 +604,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_PLE_ERRFLAG_MSG=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_PLE_ERRFLAG_MSG));
  			rtw89_info(rtwdev, "R_AX_WDE_ERRFLAG_MSG=0x%08x\n",
-@@ -359,7 +359,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -359,7 +359,7 @@
  			   rtw89_read32(rtwdev, R_AX_WDRLS_ERR_IMR));
  		rtw89_info(rtwdev, "R_AX_WDRLS_ERR_ISR=0x%08x\n",
  			   rtw89_read32(rtwdev, R_AX_WDRLS_ERR_ISR));
@@ -602,7 +613,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_RPQ_RXBD_IDX=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_RPQ_RXBD_IDX_V1));
  		else
-@@ -368,7 +368,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -368,7 +368,7 @@
  	}
  
  	if (dmac_err & B_AX_WSEC_ERR_FLAG) {
@@ -611,7 +622,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_SEC_ERR_IMR=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_SEC_ERROR_FLAG_IMR));
  			rtw89_info(rtwdev, "R_AX_SEC_ERR_ISR=0x%08x\n",
-@@ -476,7 +476,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -476,7 +476,7 @@
  	}
  
  	if (dmac_err & B_AX_TXPKTCTRL_ERR_FLAG) {
@@ -620,7 +631,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_TXPKTCTL_B0_ERRFLAG_IMR=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_TXPKTCTL_B0_ERRFLAG_IMR));
  			rtw89_info(rtwdev, "R_AX_TXPKTCTL_B0_ERRFLAG_ISR=0x%08x\n",
-@@ -528,7 +528,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -528,7 +528,7 @@
  				   rtw89_read32(rtwdev, R_AX_WD_CPUQ_OP_STATUS));
  			rtw89_info(rtwdev, "R_AX_PL_CPUQ_OP_STATUS=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_PL_CPUQ_OP_STATUS));
@@ -629,7 +640,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  				rtw89_info(rtwdev, "R_AX_RX_CTRL0=0x%08x\n",
  					   rtw89_read32(rtwdev, R_AX_RX_CTRL0));
  				rtw89_info(rtwdev, "R_AX_RX_CTRL1=0x%08x\n",
-@@ -584,7 +584,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -584,7 +584,7 @@
  	}
  
  	if (dmac_err & B_AX_BBRPT_ERR_FLAG) {
@@ -638,7 +649,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_BBRPT_COM_ERR_IMR=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_BBRPT_COM_ERR_IMR));
  			rtw89_info(rtwdev, "R_AX_BBRPT_COM_ERR_ISR=0x%08x\n",
-@@ -623,7 +623,7 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -623,7 +623,7 @@
  				   rtw89_read32(rtwdev, R_BE_HAXI_IDCT_MSK));
  			rtw89_info(rtwdev, "R_BE_HAXI_IDCT=0x%08x\n",
  				   rtw89_read32(rtwdev, R_BE_HAXI_IDCT));
@@ -647,7 +658,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_HAXIDMA_ERR_IMR=0x%08x\n",
  				   rtw89_read32(rtwdev, R_AX_HAXI_IDCT_MSK));
  			rtw89_info(rtwdev, "R_AX_HAXIDMA_ERR_ISR=0x%08x\n",
-@@ -658,7 +658,6 @@ void rtw89_mac_dump_dmac_err_status(stru
+@@ -658,7 +658,6 @@
  static void rtw89_mac_dump_cmac_err_status_ax(struct rtw89_dev *rtwdev,
  					      u8 band)
  {
@@ -655,7 +666,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  	u32 offset = 0;
  	u32 cmac_err;
  	int ret;
-@@ -698,7 +697,7 @@ static void rtw89_mac_dump_cmac_err_stat
+@@ -698,7 +697,7 @@
  	}
  
  	if (cmac_err & B_AX_DMA_TOP_ERR_IND) {
@@ -664,7 +675,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_RX_ERR_FLAG [%d]=0x%08x\n", band,
  				   rtw89_read32(rtwdev, R_AX_RX_ERR_FLAG + offset));
  			rtw89_info(rtwdev, "R_AX_RX_ERR_FLAG_IMR [%d]=0x%08x\n", band,
-@@ -710,7 +709,7 @@ static void rtw89_mac_dump_cmac_err_stat
+@@ -710,7 +709,7 @@
  	}
  
  	if (cmac_err & B_AX_DMA_TOP_ERR_IND || cmac_err & B_AX_WMAC_RX_ERR_IND) {
@@ -673,7 +684,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_PHYINFO_ERR_ISR [%d]=0x%08x\n", band,
  				   rtw89_read32(rtwdev, R_AX_PHYINFO_ERR_ISR + offset));
  			rtw89_info(rtwdev, "R_AX_PHYINFO_ERR_IMR [%d]=0x%08x\n", band,
-@@ -729,7 +728,7 @@ static void rtw89_mac_dump_cmac_err_stat
+@@ -729,7 +728,7 @@
  	}
  
  	if (cmac_err & B_AX_WMAC_TX_ERR_IND) {
@@ -682,7 +693,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  			rtw89_info(rtwdev, "R_AX_TRXPTCL_ERROR_INDICA [%d]=0x%08x\n", band,
  				   rtw89_read32(rtwdev, R_AX_TRXPTCL_ERROR_INDICA + offset));
  			rtw89_info(rtwdev, "R_AX_TRXPTCL_ERROR_INDICA_MASK [%d]=0x%08x\n", band,
-@@ -784,7 +783,7 @@ static bool rtw89_mac_suppress_log(struc
+@@ -784,7 +783,7 @@
  	u32 dmac_err, imr, isr;
  	int ret;
  
@@ -691,7 +702,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		ret = rtw89_mac_check_mac_en(rtwdev, 0, RTW89_DMAC_SEL);
  		if (ret)
  			return true;
-@@ -1654,7 +1653,7 @@ static int dmac_func_en_ax(struct rtw89_
+@@ -1654,7 +1653,7 @@
  	enum rtw89_core_chip_id chip_id = rtwdev->chip->chip_id;
  	u32 val32;
  
@@ -700,7 +711,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		val32 = (B_AX_MAC_FUNC_EN | B_AX_DMAC_FUNC_EN |
  			 B_AX_MAC_SEC_EN | B_AX_DISPATCHER_EN |
  			 B_AX_DLE_CPUIO_EN | B_AX_PKT_IN_EN |
-@@ -2207,7 +2206,7 @@ static void ple_quota_cfg_ax(struct rtw8
+@@ -2207,7 +2206,7 @@
  	SET_QUOTA(bb_rpt, PLE, 8);
  	SET_QUOTA(wd_rel, PLE, 9);
  	SET_QUOTA(cpu_io, PLE, 10);
@@ -709,7 +720,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		SET_QUOTA(tx_rpt, PLE, 11);
  }
  
-@@ -2217,7 +2216,7 @@ int rtw89_mac_resize_ple_rx_quota(struct
+@@ -2217,7 +2216,7 @@
  	const struct rtw89_dle_mem *cfg;
  	u32 val;
  
@@ -718,7 +729,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		return 0;
  
  	if (rtwdev->mac.qta_mode != RTW89_QTA_SCC) {
-@@ -2245,14 +2244,13 @@ int rtw89_mac_resize_ple_rx_quota(struct
+@@ -2245,14 +2244,13 @@
  
  void rtw89_mac_hw_mgnt_sec(struct rtw89_dev *rtwdev, bool enable)
  {
@@ -734,7 +745,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		msk32 = B_AX_BMC_MGNT_DEC;
  
  	if (enable)
-@@ -2524,7 +2522,7 @@ static int sec_eng_init_ax(struct rtw89_
+@@ -2524,7 +2522,7 @@
  	/* init TX encryption */
  	val |= (B_AX_SEC_TX_ENC | B_AX_SEC_RX_DEC);
  	val |= (B_AX_MC_DEC | B_AX_BC_DEC);
@@ -743,7 +754,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		val |= B_AX_UC_MGNT_DEC;
  	if (chip->chip_id == RTL8852A || chip->chip_id == RTL8852B ||
  	    chip->chip_id == RTL8851B ||
-@@ -2539,7 +2537,7 @@ static int sec_eng_init_ax(struct rtw89_
+@@ -2539,7 +2537,7 @@
  	/* option init */
  	rtw89_write32(rtwdev, R_AX_SEC_MPDU_PROC, val);
  
@@ -752,7 +763,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		rtw89_write32_mask(rtwdev, R_AX_SEC_DEBUG1,
  				   B_AX_TX_TIMEOUT_SEL_MASK, AX_TX_TO_VAL);
  
-@@ -2631,7 +2629,7 @@ static int scheduler_init_ax(struct rtw8
+@@ -2631,7 +2629,7 @@
  	rtw89_io_pack(rtwdev);
  
  	reg = rtw89_mac_reg_by_idx(rtwdev, R_AX_PREBKF_CFG_1, mac_idx);
@@ -761,7 +772,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		rtw89_write32_mask(rtwdev, reg, B_AX_SIFS_MACTXEN_T1_MASK,
  				   SIFS_MACTXEN_T1_V1);
  	else
-@@ -2647,7 +2645,7 @@ static int scheduler_init_ax(struct rtw8
+@@ -2647,7 +2645,7 @@
  	rtw89_write32_clr(rtwdev, reg, B_AX_BTCCA_EN);
  
  	reg = rtw89_mac_reg_by_idx(rtwdev, R_AX_PREBKF_CFG_0, mac_idx);
@@ -770,7 +781,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		val = rtw89_read32_mask(rtwdev, R_AX_SEC_ENG_CTRL,
  					B_AX_TX_PARTIAL_MODE);
  		if (!val)
-@@ -3005,6 +3003,15 @@ static int rmac_init_ax(struct rtw89_dev
+@@ -3005,6 +3003,15 @@
  	reg = rtw89_mac_reg_by_idx(rtwdev, R_AX_PLCP_HDR_FLTR, mac_idx);
  	rtw89_write8_clr(rtwdev, reg, B_AX_VHT_SU_SIGB_CRC_CHK);
  
@@ -786,7 +797,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  	rtw89_io_unpack(rtwdev);
  
  	return ret;
-@@ -3349,11 +3356,31 @@ static int rtw89_mac_setup_phycap_part1(
+@@ -3349,11 +3356,31 @@
  	return 0;
  }
  
@@ -818,7 +829,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  	ret = rtw89_mac_setup_phycap_part0(rtwdev);
  	if (ret)
  		return ret;
-@@ -3783,7 +3810,6 @@ static void rtw89_wsec_imr_enable(struct
+@@ -3783,7 +3810,6 @@
  
  static void rtw89_mpdu_trx_imr_enable(struct rtw89_dev *rtwdev)
  {
@@ -826,7 +837,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  	const struct rtw89_imr_info *imr = rtwdev->chip->imr_info;
  
  	rtw89_write32_clr(rtwdev, R_AX_MPDU_TX_ERR_IMR,
-@@ -3792,7 +3818,7 @@ static void rtw89_mpdu_trx_imr_enable(st
+@@ -3792,7 +3818,7 @@
  			  B_AX_TX_MPDU_SIZE_ZERO_INT_EN |
  			  B_AX_TX_OFFSET_ERR_INT_EN |
  			  B_AX_TX_HDR3_SIZE_ERR_INT_EN);
@@ -835,7 +846,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		rtw89_write32_clr(rtwdev, R_AX_MPDU_TX_ERR_IMR,
  				  B_AX_TX_ETH_TYPE_ERR_EN |
  				  B_AX_TX_LLC_PRE_ERR_EN |
-@@ -3919,14 +3945,13 @@ static void rtw89_ptcl_imr_enable(struct
+@@ -3919,14 +3945,13 @@
  static void rtw89_cdma_imr_enable(struct rtw89_dev *rtwdev, u8 mac_idx)
  {
  	const struct rtw89_imr_info *imr = rtwdev->chip->imr_info;
@@ -851,7 +862,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		reg = rtw89_mac_reg_by_idx(rtwdev, imr->cdma_imr_1_reg, mac_idx);
  		rtw89_write32_clr(rtwdev, reg, imr->cdma_imr_1_clr);
  		rtw89_write32_set(rtwdev, reg, imr->cdma_imr_1_set);
-@@ -4058,7 +4083,6 @@ static int set_host_rpr_ax(struct rtw89_
+@@ -4058,7 +4083,6 @@
  
  static int trx_init_ax(struct rtw89_dev *rtwdev)
  {
@@ -859,7 +870,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  	enum rtw89_qta_mode qta_mode = rtwdev->mac.qta_mode;
  	int ret;
  
-@@ -4102,7 +4126,7 @@ static int trx_init_ax(struct rtw89_dev
+@@ -4102,7 +4126,7 @@
  		return ret;
  	}
  
@@ -868,7 +879,16 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		rtw89_write32_clr(rtwdev, R_AX_RSP_CHK_SIG,
  				  B_AX_RSP_STATIC_RTS_CHK_SERV_BW_EN);
  
-@@ -4237,10 +4261,9 @@ static int rtw89_mac_enable_cpu_ax(struc
+@@ -4203,6 +4227,8 @@
+ 	rtw89_write32(rtwdev, R_AX_HALT_C2H_CTRL, 0);
+ 	rtw89_write32(rtwdev, R_AX_HALT_H2C, 0);
+ 	rtw89_write32(rtwdev, R_AX_HALT_C2H, 0);
++	rtw89_write32(rtwdev, R_AX_HISR0,
++		      B_AX_HALT_C2H_INT_EN | B_AX_WDT_TIMEOUT_INT_EN);
+ 
+ 	rtw89_write32_set(rtwdev, R_AX_SYS_CLK_CTRL, B_AX_CPU_CLK_EN);
+ 
+@@ -4237,10 +4263,9 @@
  
  static void rtw89_mac_hci_func_en_ax(struct rtw89_dev *rtwdev)
  {
@@ -880,7 +900,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		val = B_AX_MAC_FUNC_EN | B_AX_DMAC_FUNC_EN | B_AX_DISPATCHER_EN |
  		      B_AX_PKT_BUF_EN | B_AX_H_AXIDMA_EN;
  	else
-@@ -4260,7 +4283,7 @@ static void rtw89_mac_dmac_func_pre_en_a
+@@ -4260,7 +4285,7 @@
  		val = B_AX_DISPATCHER_CLK_EN;
  	rtw89_write32(rtwdev, R_AX_DMAC_CLK_EN, val);
  
@@ -889,7 +909,7 @@ Index: backports-7.2/drivers/net/wireless/realtek/rtw89/mac.c
  		return;
  
  	val = rtw89_read32(rtwdev, R_AX_HAXI_INIT_CFG1);
-@@ -6701,7 +6724,7 @@ bool rtw89_mac_get_ctrl_path(struct rtw8
+@@ -6701,7 +6726,7 @@
  	const struct rtw89_chip_info *chip = rtwdev->chip;
  	u8 val = 0;
  
