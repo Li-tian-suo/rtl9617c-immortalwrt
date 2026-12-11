@@ -4,10 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       profiles:
-        description: "Devices to build (comma separated, empty = TYFZA1 + PT1500-H10 + PT1570-H10-CU)"
+        description: "Devices to build (comma separated, empty = all nine RTL9617C profiles)"
         required: false
         default: ""
         type: string
+      prepare_only:
+        description: "Only prepare kernel and mac80211 sources after host tools/toolchain; do not build images"
+        required: false
+        default: false
+        type: boolean
       upload_release:
         description: "Create a release with the firmware images"
         required: false
@@ -26,7 +31,7 @@ on:
 
 # A new default-profile push replaces an older build of the same branch/profile.
 concurrency:
-  group: rtl9617c-${{ github.ref }}-${{ inputs.profiles || 'default' }}
+  group: rtl9617c-${{ github.ref }}-${{ inputs.profiles || 'default' }}-${{ inputs.prepare_only && 'prepare' || 'build' }}
   cancel-in-progress: true
 
 permissions:
@@ -40,7 +45,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    name: Build ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500-H10 + PT1570-H10-CU' }}
+    name: ${{ inputs.prepare_only && 'Prepare' || 'Build' }} ${{ inputs.profiles || 'all nine profiles' }}
     timeout-minutes: 360
 
     steps:
@@ -74,7 +79,7 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            busybox bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
             gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man \
             intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
             libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libncurses5-dev \
@@ -109,30 +114,48 @@ jobs:
             echo "::error::RTL9617C feed submodule checkout mismatch"
             exit 1
           fi
-          for feed in packages luci routing telephony video rtl9617c openclash; do
-            test -d "feeds/$feed"
-            git -C "feeds/$feed" rev-parse HEAD
-          done
+          while read -r kind feed url rest; do
+            [ "$kind" = src-git ] || continue
+            expected="${url##*^}"
+            if ! [[ "$expected" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Feed $feed must be pinned to a full SHA"
+              exit 1
+            fi
+            actual="$(git -C "feeds/$feed" rev-parse HEAD)"
+            echo "$feed $actual"
+            test "$actual" = "$expected"
+          done < feeds.conf.default
 
       - name: Load config
         env:
           BUILD_PROFILES: ${{ github.event.inputs.profiles }}
         run: |
+          set -euo pipefail
           cp "$CONFIG_FILE" .config
+          mapfile -t available < <(sed -n 's/^TARGET_DEVICES += //p' target/linux/rtl9617c/image/Makefile)
+          test "${#available[@]}" -eq 9
           if [ -n "$BUILD_PROFILES" ]; then
-            sed -i -E '/^(# )?CONFIG_TARGET_ALL_PROFILES(=| is not set)/d; /^(# )?CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_.*(=| is not set)/d' .config
-            echo '# CONFIG_TARGET_ALL_PROFILES is not set' >> .config
             IFS=',' read -ra P <<< "$BUILD_PROFILES"
-            for p in "${P[@]}"; do
-              case "$p" in
-                youhua_pt1500_h10_2p5g|youhua_pt1500_h01_2p5g|youhua_pt1570_h10_cu_2p5g|tianyi_tyfza1_2p5g|tianyi_tyfza1_4ge|tianyi_tyfza1_2p5g_asic|tianyi_tyfza1_4ge_asic|youhua_pt1570_r10_4ge) ;;
-                *) echo "::error::Unknown profile: $p"; exit 1 ;;
-              esac
-              printf 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_%s=y\n' "$p" >> .config
-            done
+          else
+            P=("${available[@]}")
           fi
+          test "${#P[@]}" -gt 0
+          sed -i -E '/^(# )?CONFIG_TARGET_ALL_PROFILES(=| is not set)/d; /^(# )?CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_.*(=| is not set)/d; /^CONFIG_TARGET_DEVICE_PACKAGES_rtl9617c_generic_DEVICE_/d' .config
+          echo '# CONFIG_TARGET_ALL_PROFILES is not set' >> .config
+          for p in "${P[@]}"; do
+            if ! printf '%s\n' "${available[@]}" | grep -Fxq -- "$p"; then
+              echo "::error::Unknown profile: $p"
+              exit 1
+            fi
+            printf 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_%s=y\n' "$p" >> .config
+          done
+          printf '%s\n' "${P[@]}" | sort -u > "$RUNNER_TEMP/rtl9617c-expected-profiles"
           make defconfig
-          grep -E '^CONFIG_TARGET_DEVICE_rtl9617c.*=y$' .config
+          sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config | sort -u > "$RUNNER_TEMP/rtl9617c-actual-profiles"
+          diff -u "$RUNNER_TEMP/rtl9617c-expected-profiles" "$RUNNER_TEMP/rtl9617c-actual-profiles"
+          cat "$RUNNER_TEMP/rtl9617c-actual-profiles"
+          grep -Fxq '# CONFIG_PACKAGE_dnsmasq_full_dhcpv6 is not set' .config
+          grep -Fxq 'CONFIG_PACKAGE_odhcpd-ipv6only=y' .config
           for p in luci-base luci-mod-system luci-theme-argon rtl9617c-pon-control rtl9617c-pe-offload luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 conntrack mtr-json socat curl htop iperf3 homebox luci-app-openclash omcproxy fitblk fit-check-sign kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-inet-diag; do
             if ! grep -Eq "^CONFIG_PACKAGE_${p}=[ym]$" .config; then
               echo "::error::Required package missing after defconfig: $p"
@@ -140,7 +163,13 @@ jobs:
             fi
           done
 
+      - name: Run upgrade guard regression
+        run: |
+          sh scripts/rtl9617c-upgrade-guard-test.sh
+          busybox ash scripts/rtl9617c-upgrade-guard-test.sh
+
       - name: Prepare Rust and preflight OMCI
+        if: ${{ !inputs.prepare_only }}
         shell: bash
         run: |
           set -euo pipefail
@@ -167,10 +196,34 @@ jobs:
           test -s "$RUNNER_TEMP/rtl9617c-omci-preflight/$target/release/librtl9617c_omci.a"
 
       - name: Download sources
+        if: ${{ !inputs.prepare_only }}
         run: |
           make download -j$(nproc) || make download -j1 V=s
 
+      - name: Prepare kernel and wireless patches
+        if: ${{ inputs.prepare_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p preflight-logs
+          make -j"$(nproc)" tools/install toolchain/install V=s 2>&1 | tee preflight-logs/host-toolchain.log
+          make -j1 target/linux/prepare V=s 2>&1 | tee preflight-logs/kernel-prepare.log
+          make -j1 package/kernel/mac80211/prepare V=s 2>&1 | tee preflight-logs/mac80211-prepare.log
+          cp .config preflight-logs/config.txt
+          git rev-parse HEAD > preflight-logs/commit.txt
+          cp "$RUNNER_TEMP/rtl9617c-actual-profiles" preflight-logs/profiles.txt
+
+      - name: Upload preflight logs
+        if: ${{ always() && inputs.prepare_only }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rtl9617c-preflight-${{ github.run_number }}
+          path: preflight-logs/
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Compile firmware
+        if: ${{ !inputs.prepare_only }}
         run: |
           make -j$(nproc) RTL9617C_CARGO="$RTL9617C_CARGO" || make -j1 V=s RTL9617C_CARGO="$RTL9617C_CARGO"
           echo "============================="
@@ -178,6 +231,7 @@ jobs:
           find bin/targets -type f \( -name "*.itb" -o -name "*.manifest" -o -name "sha256sums" \) -exec ls -lh {} \;
 
       - name: Organize artifacts
+        if: ${{ !inputs.prepare_only }}
         run: |
           mapfile -t profiles < <(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config)
           test "${#profiles[@]}" -gt 0
@@ -197,6 +251,7 @@ jobs:
           ls -lh
 
       - name: Upload artifacts
+        if: ${{ !inputs.prepare_only }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: rtl9617c-firmware-${{ github.run_number }}
@@ -205,7 +260,7 @@ jobs:
           retention-days: 30
 
       - name: Create release
-        if: ${{ github.event.inputs.upload_release == 'true' }}
+        if: ${{ !inputs.prepare_only && inputs.upload_release && github.ref == 'refs/heads/master' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -213,7 +268,7 @@ jobs:
           gh release create "$TAG" \
             --title "RTL9617C Firmware $TAG" \
             --notes "Automated build.
-          Devices: ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500-H10 + PT1570-H10-CU' }}
+          Devices: $(paste -sd, "$RUNNER_TEMP/rtl9617c-actual-profiles")
           Commit: ${{ github.sha }}
           Use *-squashfs-sysupgrade.itb for upgrade, *-initramfs-recovery.itb for recovery." \
             artifact/*
