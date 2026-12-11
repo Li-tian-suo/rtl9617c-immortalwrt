@@ -368,3 +368,11 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
 - R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
 - R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
+
+### 2026-12-12 TYFZA1 PON 专项：静态审查与只读诊断
+
+- 基线：远程 `origin/dev/rtl9617c-bugfix` 最新 HEAD `4ff0c5d`，专项 worktree 分支 `codex/tyfza1-pon`。
+- 已阅读现有 PON/SerDes/BOSA/I2C/OMCI 代码、TYFZA1 四份 DTS/profile、历史 BUGFIX 记录及 PON 生命周期退出路径。当前源码没有可由原厂资料或启动日志独立证明的 TX_DISABLE/TX_FAULT/LOS 极性、激光寄存器值或 O4→O5 时序缺陷，故不修改这些高风险参数。
+- 已新增 `scripts/rtl9617c-pon/tyfza1-pon-capture.sh`，并安装为 `/usr/libexec/tyfza1-pon-capture.sh`。功能默认不运行，只读采集 PON sysfs、pinctrl/GPIO debugfs、过滤后的 dmesg 和驱动事件环，支持从上电到 O5/失败保存日志。未写 factory、校准区、寄存器或激光控制接口。
+- 重点剩余根因排序：1) 板级实际 GPIO/pinmux 极性或 TX_DISABLE 上电状态与 DTS 不一致；2) PON SerDes/参考时钟/reset 释放时序或必要延迟；3) 原厂使用的 SN/LOID/PLOAM 凭据来源、编码或长度不同；4) O4 ranging/PLOAM/ONU-ID/Alloc-ID 交互差异；5) BOSA I2C 设备地址、页切换或模块状态导致初始化未完成。上述均需原厂启动日志、完整 DTB、光模块型号和 O1-O5 事件证据才能安全收敛。
+- 静态验证：脚本 shell 语法检查、工作树 diff 检查；未编译、未刷机、未触发云编译。实机验证脚本需在 TYFZA1 上从冷启动执行并保存日志，之后按 O1/O2/O3/O4/O5 时间线对照。
