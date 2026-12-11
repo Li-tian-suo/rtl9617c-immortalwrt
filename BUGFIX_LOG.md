@@ -375,3 +375,11 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 已落地：d840ce8（上游 6f37f23，670-export-wfo-kernel-symbols.patch）；afb2500（适配上游 1d8a11b 的 C45 PHY ID fallback，提前判断 realtek,hisgmii，u32 拼接）；a17fb71（上游 0d77cc3/9bde4ee 的 dnsmasq/odhcpd 更新，原子提交 22 个文件，含 9 个补丁重命名，保留所有相关补丁顺序；不包含 TYFCA1 README 行）。未编译或验证硬件功能。
 - 对冻结分支基线比较：本次三个代码提交、24 个差异文件（日志前）。未合并上游 Git 历史；当前为选择性导入。NI/WFO、rtw89、CPLL/PE、SerDes、TYFCA1、新 NAND、Packages 尚未导入。共同改动的 ni.h、ni_dma.c、ni_wifi.c、platform.sh、image/Makefile 需逐项三方协调，保留 R10/R11 修复，禁止盲目覆盖。DFS CAC offload 需雷达检测能力及合规确认，暂缓。
 - 容器 github.com DNS 不通，不能执行完整 git clone/merge、kernel prepare 或构建。使用 GitHub Git 对象原子提交网络服务组，先核对未引用提交差异再带 expected_sha 更新分支；未主动触发编译。下一阶段以 WFO/NI、rtw89 与 feed ABI 配套为目标，完成后重新冻结候选。此前未关闭的 P0/RUNTIME/FLASH 阻塞仍有效。
+
+### 2026-12-12 R11.5 第二批：NI/WFO + rtw89 + Feed ABI 配套集成
+
+- 658d294：8 文件原子提交。以共同祖先 98420cf 三方逐行 LCS 对比 ni.h、ni_dma.c、ni_wifi.c，分别本地 3/5/5 与上游 6/28/1 编辑区块，无重叠；重构前分别验证 diff 可还原两边原文，合并后回读确认 QoS 实例状态、Wi-Fi ID quarantine、DMA 启动回滚、TX prefix/长度及 skb_copy_bits 错误处理保留。ni_main/ni_port/ni_te_flow 与两 ABI header 采用上游 9bde4ee blob。只是文本合并与关键保护抽查，非行为等价证明。
+- 89fa8b2：17 文件原子提交，完整 rtw89 相关改动（两份 AP 固件、package Makefile、12 个无线补丁及 kernel-build.mk），与上游 1d8a11b 的 Git blob 一致；1d8a11b 至 9bde4ee 之间仅 3 提交，明确不导入 9c632f7 的 DFS CAC 快速完成逻辑（缺雷达检测能力/合规验证），故 104/132 使用 pre-DFS 内容。12 个目标无线补丁共 338 hunk 行数校验无误，非实际 apply。校准区域未写入。
+- 6733b4b：RTL9617C feed 从 aafa70b 固定到 1633aeb8b1a305bf4522eaf9f61f14612ec92061。核对上游 WFO gitlink d2a53a7f80c40506940fe9a0bb67633745b33e09 (release 11)，支持 ABI 0x00010000/0x00010001；本地 header 为 0x00010001，rtw89 PS/EOSP callbacks 与 WIFI_HAS_DMA_RESET 定义存在。Feed 包含 IPTV V2、PE M2U 等更新，不等于已启用新应用，也未验证全部子模块。后续需清理旧内核头文件缓存、完整 prepare/build。
+- NI DMA restart 新 pre/post callback 已接入，但 radio_detach 仍调用 void rtl_ni_dma_wifi_vp_stop 后释放 coherent memory，不能关闭既有 WFO DMA idle P0；FE restore/retry P0 同样未解决。保留硬件验证门槛。
+- 相对第一批 HEAD dc19e15：3 个代码提交、26 个文件；相对 R11 冻结日志 4ff0c5d：本次日志前 ahead=7，behind=0，差异文件=51。NI/WFO/rtw89/feed 导入阶段收束，尚未全量源码历史合并。下一批 CPLL/PE、SerDes、板级 DTS、TYFCA1 与升级保护冲突、Xincun NAND；最终重新冻结候选。未主动触发 CI、未编译、未刷机、未合并 master 或原 bugfix 分支。
