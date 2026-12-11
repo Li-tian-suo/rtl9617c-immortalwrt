@@ -368,3 +368,10 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
 - R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
 - R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
+
+### 2026-12-12 R11.5 上游同步（第一批）
+
+- 独立分支 dev/rtl9617c-upstream-sync 从 4ff0c5d7d6881644adc83e7fb94fe56ae8f54239 创建，保留 dev/rtl9617c-bugfix 与 master。固定上游源码 9bde4eed6f7b80ae22a64d5cbf2d3d7f7bddf137，packages 1633aeb8b1a305bf4522eaf9f61f14612ec92061（当前 feed 仍固定 aafa70b）。共同祖先 98420cf5b4b3838f17863eee78af34f3610830a5；初始源码比较上游 29、本地 92 个独有提交，上游 68 个差异文件。
+- 已落地：d840ce8（上游 6f37f23，670-export-wfo-kernel-symbols.patch）；afb2500（适配上游 1d8a11b 的 C45 PHY ID fallback，提前判断 realtek,hisgmii，u32 拼接）；a17fb71（上游 0d77cc3/9bde4ee 的 dnsmasq/odhcpd 更新，原子提交 22 个文件，含 9 个补丁重命名，保留所有相关补丁顺序；不包含 TYFCA1 README 行）。未编译或验证硬件功能。
+- 对冻结分支基线比较：本次三个代码提交、24 个差异文件（日志前）。未合并上游 Git 历史；当前为选择性导入。NI/WFO、rtw89、CPLL/PE、SerDes、TYFCA1、新 NAND、Packages 尚未导入。共同改动的 ni.h、ni_dma.c、ni_wifi.c、platform.sh、image/Makefile 需逐项三方协调，保留 R10/R11 修复，禁止盲目覆盖。DFS CAC offload 需雷达检测能力及合规确认，暂缓。
+- 容器 github.com DNS 不通，不能执行完整 git clone/merge、kernel prepare 或构建。使用 GitHub Git 对象原子提交网络服务组，先核对未引用提交差异再带 expected_sha 更新分支；未主动触发编译。下一阶段以 WFO/NI、rtw89 与 feed ABI 配套为目标，完成后重新冻结候选。此前未关闭的 P0/RUNTIME/FLASH 阻塞仍有效。
