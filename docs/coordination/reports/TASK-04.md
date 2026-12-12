@@ -1,37 +1,13 @@
-# TASK-04 RTL9617C Profile 板级一致性审查报告
-
-## 身份与基线
-
-- TASK 编号：TASK-04
-- Worktree：`C:\Users\Administrator\.codex\worktrees\rtl9617c-board-audit\rtl9617c-immortalwrt`
-- 分支：`codex/rtl9617c-board-audit`
-- 起始 commit：`4ff0c5d`
-- 当前 HEAD：`c72be08`（报告补录后将新增提交）
-- 远程更新：本轮 `git fetch --all --prune` 因 GitHub SSL 连接重置失败，使用本地已有 `origin/dev/rtl9617c-bugfix` 冻结引用。
-
-## 已完成工作
-
-1. 从 `target/linux/rtl9617c/image/Makefile` 自动识别设备 Profile、DTS 和 `SUPPORTED_DEVICES`。
-2. 确认仓库当前实际声明 8 个 Profile，而用户描述为 9 个。对应 DTS 文件同样为 8 个，未凭空补造第九款设备。
-3. 审查 PT1500-H10/H01、PT1570-H10-CU、PT1570-R10、TYFZA1 2.5G/4GE 及 FPGA/ASIC 变体的 image recipe 和 DTS 命名关系。
-4. 确认 TYFZA1 四个 Profile 均保留 `RTL9617C_FXS_PACKAGES`，PT1500-H10 的 FXS 包集保持独立，PT1500-H01、PT1570 变体未复用错误的 FXS 配置。
-5. 新增 `scripts/rtl9617c-profile-consistency.sh`，自动检查 Profile、DTS 文件、board ID 及 TYFZA1 FXS 包集。
-6. 更新 `target/linux/rtl9617c/README.md` 说明当前实际为 8 个 Profile，并保留完整差异矩阵。
-7. 此会话前已在基线之上提交 `18a02c4`、`c72be08`。此前已写入 `BUGFIX_LOG.md` 的审查记录按 R12 规则保留，由总集成会话统一汇总。
-
-## 验证结果
-
-- `bash scripts/rtl9617c-profile-consistency.sh` 通过，输出 `rtl9617c profiles: 8`。
-- `git diff --check` 通过。
-- 未执行 kernel 编译、正式云编译、刷机或实机验证。
-
-## 剩余问题与依赖
-
-- 缺少第九个 Profile 的仓库证据，需总集成会话向需求方确认是否存在未同步的设备分支或规格文档。
-- 未凭原厂资料猜测 GPIO、Flash/NAND 分区、RF 参数、PHY 或时钟寄存器值，因此没有确认可安全修改的 DTS 板级错误。
-- 需继续由总集成会话审查原厂矩阵、MDIO/RTL8221B、时钟引用、升级保护及设备包的实机证据。
-
-## 冲突记录
-
-- 本任务新增/修改文件为 `scripts/rtl9617c-profile-consistency.sh`、`target/linux/rtl9617c/README.md`、`BUGFIX_LOG.md`（此前提交已完成）及本报告文件。
-- 当前未发现与其他专项分支的文件冲突。`BUGFIX_LOG.md` 的历史修改不再追加，后续仅使用 TASK 编号。
+# TASK-04
+- Baseline: `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`
+- Branch / HEAD: `r12/task-04-board-audit` / `d75fe8c6e4422b8a376557af1290915661d044a1` before this report update
+- Status: STATIC_REVIEWED
+- Files and functions checked: `target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.c` session allocation/reuse, dual-table reservation, setup rollback and teardown paths; `.../ni/ni_qos.c` QoS locking and rollback paths; existing offload patch inventory under `target/linux/rtl9617c/patches-6.18/`.
+- Confirmed issues: `TASK-04-001` is a scope/documentation mismatch. TASK-MATRIX names legacy paths under `rtl9617c/fe` and `drivers/.../rtl9617c/flowtable*`, while this checkout stores the implementation under `files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe` and `.../ni/ni_qos.c`. No unsafe code change was made. Static inspection found the existing tunnel setup quarantine, retiring-state reservation, paired-content allocation, and `-ENOSPC` handling already present.
+- Actual fixes / commits: Previous commits retained from the earlier TASK-04 session are `18a02c4` and `c72be08` for profile consistency tooling, plus `d75fe8c` for the initial coordination report. This R12 pass adds only this report update. No formal DRV number assigned.
+- Test evidence (command, result, SHA): `rg`/PowerShell source inspection of the assigned paths completed. `git diff --check` to be run after this update. No kernel or cloud build, flash, or hardware register write performed.
+- Unresolved issues: Hardware DMA idle and FE teardown semantics require runtime evidence. Flowtable and QoS implementation paths need integration review against actual 6.18 patch application. The ninth device Profile requested by the task remains absent from the repository evidence.
+- Cross-module change requests: TASK-11 should reconcile TASK-MATRIX path names with the actual checkout layout. Any shared patch or Kconfig change must be coordinated with TASK-08/TASK-11 before editing.
+- Dependencies: Actual kernel 6.18.y plus generic patch tree for patch application; runtime FE hardware logs; integration review of TASK-01 dataplane changes.
+- Regression risk: No driver source changed in this pass. Existing tunnel rollback logic is safety-critical and should not be refactored without hardware/error-injection evidence.
+- Rollback commit: `d75fe8c` is the pre-report-update rollback point. Earlier profile commits remain independently revertible.
