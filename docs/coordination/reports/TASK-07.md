@@ -1,8 +1,8 @@
 # TASK-07
 - Baseline: `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`
-- Branch / HEAD: `r12/task-07-crypto-base` / `4ff0c5d`
+- Branch / HEAD: `r12/task-07-drivers` / `0b7692e`
 - Worktree: `C:/Users/Administrator/.codex/worktrees/task-07/rtl9617c-immortalwrt`
-- Status: STATIC_REVIEWED
+- Status: BLOCKED
 
 ## Files and functions checked
 
@@ -31,7 +31,7 @@
 - 使用 `Select-String` 检查 AEAD 长度校验和相关生命周期符号。未执行正式编译、云编译、刷机或硬件写入。
 - 未宣称 PATCH_APPLY_PASS、BUILD_PASS 或实机通过。
 
-## Unresolved issues
+## BLOCKED items\n\nThe following items are explicitly blocked pending hardware evidence or a reliable runtime trace:\n\n- Crypto DMA idle and PE ownership after SRST.\n- I2C STOP/BUSY electrical semantics and clock-stretching behavior.\n- WDT timeout encoding and hardware reset semantics.\n- SerDes shared-lane ownership and recovery.\n\n## Unresolved issues
 
 1. Crypto SRST 后 DMA 是否完全静止、PE 所有权是否在所有异常路径释放，需要硬件或可靠 trace。
 2. TRNG 自检失败后的熵质量、WDT timeout 编码及 I2C STOP/BUSY 需要实机验证。
@@ -51,4 +51,5 @@
 
 ## Rollback commit
 
-报告提交前的基线 `4ff0c5d`。回滚本专项报告提交即可，不涉及设备数据。
+报告提交前的基线 `4ff0c5d`。回滚本专项报告提交即可，不涉及设备数据。AEAD 长度修复未重复采信，Crypto/TRNG/WDT/I2C/USB/SerDes 源码保持不变。
+
