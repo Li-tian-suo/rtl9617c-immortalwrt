@@ -1,7 +1,7 @@
 # TASK-09
 - Baseline: `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`
-- Branch / HEAD: `r12/task-09-ci-precheck` / `4ff0c5d` before this commit
-- Status: CODE_CHANGED
+- Branch / HEAD: `r12/task-09-ci-precheck` / `90cb871`
+- Status: STATIC_REVIEWED_WITH_SCRIPT
 - Files and functions checked: `.github/workflows/build-rtl9617c.yml`, `configs/rtl9617c-full.config`, `config/*`, `scripts/rtl9617c-upgrade-guard-test.sh`, new `scripts/rtl9617c-ci-precheck.sh`.
 - Confirmed issues: no lightweight CI precheck existed. Existing workflow is limited to master push, manual dispatch, and schedule. Formal build remains out of scope.
 - Actual fixes / commits: TASK-09-001 adds a read-only precheck for config/target presence, workflow pin presence, accidental dev-branch trigger, secret-like config entries, and whitespace errors.
@@ -16,3 +16,4 @@
 - Corrected sensitive-field detection to unprefixed assignment names only.
 - Negative-path tests remain blocked without a valid POSIX Git worktree. No build or cloud workflow started.
 - Status: BLOCKED. Rollback: revert this commit.
+
