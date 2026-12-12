@@ -1,15 +1,13 @@
 # TASK-04
-
 - Baseline: 4ff0c5d7d6881644adc83e7fb94fe56ae8f54239
-- Branch / HEAD: r12/task-04 (to be created)
-- Status: PLANNED
-- Files and functions checked: pending; see TASK-MATRIX.md
-- Confirmed issues: pending
-- Actual fixes / commits: pending
-- Test evidence: none yet
-- Unresolved issues: pending
-- Cross-module change requests: none yet
-- Dependencies: see INTEGRATION.md
-- Regression risk: pending
-- Rollback commit: pending
-
+- Branch / HEAD: r12/task-04-offload /  d8386f6b4423864172627b5b7d8c1b26a0b32e6a before this update
+- Status: STATIC_REVIEWED
+- Files and functions checked: fe_main.c restore, retry queue, flowtable teardown and delete paths; fe_tunnel.c/h teardown; fe_mcast.c reverse teardown; fe_bridge.c invalidation; ni_qos.c TBF rollback, ETS destroy, flower rollback; patches 650, 654-657, 660 where present.
+- Confirmed issues: Static review found no proven safe defect. Restore and retry paths retain failed flows for retry, teardown avoids freeing partially released multicast resources, and QoS TBF rollback records pending layers. ETS destroy validates handle and parent before clearing weights. Patch files 650/654-657/660 are absent at this baseline and therefore cannot be API-checked.
+- Actual fixes / commits: TASK-04-002 updates this scoped audit report. No dataplane or register modifications.
+- Test evidence: rg/static source inspection and patch-path existence checks. Formal build, cloud compile, flash and hardware register tests not run.
+- Unresolved issues: Runtime proof of flowtable teardown under FE reset, hardware command retry exhaustion, QoS rollback persistence, and exact OEM patch API behavior requires target traces or patch sources.
+- Cross-module change requests: TASK-01 confirm FE reset/restore synchronization with NI queue stop. TASK-09 verify whether specified patch series is supplied separately.
+- Dependencies: Linux 6.18 flow offload, switchdev, TC QoS APIs and RTL9617C FE/NI hardware command semantics.
+- Regression risk: Report-only update.
+- Rollback commit: revert TASK-04-002 commit.
