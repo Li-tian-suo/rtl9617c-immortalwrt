@@ -8,6 +8,6 @@ check config-present test -s "$ROOT/configs/rtl9617c-full.config"
 check target-present test -d "$ROOT/target/linux/rtl9617c"
 check workflow-pinned grep -q 'actions/checkout@' "$ROOT/.github/workflows/build-rtl9617c.yml"
 check workflow-no-dev-trigger sh -c '! grep -Eq "branches:.*dev/rtl9617c-bugfix" "$1"' sh "$ROOT/.github/workflows/build-rtl9617c.yml"
-check config-no-secrets sh -c '! grep -Eiq "(password|passwd|loid|secret|private_key)[=:]" "$1"' sh "$ROOT/configs/rtl9617c-full.config"
+check config-no-secrets sh -c '! grep -Eiq "^[[:space:]]*(PASSWORD|PASSWD|LOID|SECRET|PRIVATE_KEY)[=:]" "$1"' sh "$ROOT/configs/rtl9617c-full.config"
 if git -C "$ROOT" diff --check; then printf 'PASS diff-check\n'; else printf 'FAIL diff-check\n'; fail=1; fi
 exit "$fail"

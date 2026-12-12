@@ -11,3 +11,8 @@
 - Dependencies: POSIX `sh`, `git`, repository checkout.
 - Regression risk: low, additive read-only script.
 - Rollback commit: revert the TASK-09 commit.
+## TASK-09-002 execution follow-up
+- POSIX command returned exit 1. Config check falsely matched benign CONFIG_*PASSWORD symbols. WSL git diff check was blocked because the Windows worktree .git indirection is invalid under WSL.
+- Corrected sensitive-field detection to unprefixed assignment names only.
+- Negative-path tests remain blocked without a valid POSIX Git worktree. No build or cloud workflow started.
+- Status: BLOCKED. Rollback: revert this commit.
