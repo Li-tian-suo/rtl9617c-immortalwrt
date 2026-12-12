@@ -40,3 +40,16 @@ All nine task refs are now present in remote-tracking state and descend from the
 - TASK-09 `259033f`: read-only CI precheck; execution is BLOCKED on the Windows host and requires POSIX shell evidence.
 
 Next integration gate: normalize report locations and task names, split TASK-04 unrelated coordination artifacts, run permitted static/precheck evidence, then prepare a review-only integration branch. No formal build or flash is authorized by this check.
+
+## Integration checkpoint 2026-12-12
+
+- Local integration branch: 12/integration`r
+- Local HEAD: 9dd553de5aa50786c972d7359e0753e7bcc7922e`r
+- Included clean report evidence for TASK-01/02/03/05/06/07/08/09 and the TASK-09 precheck script.
+- Normalized all accepted reports under docs/coordination/reports/; removed placeholder report stubs from the integration branch.
+- ash -n scripts/rtl9617c-ci-precheck.sh: PASS.
+- ash -n scripts/rtl9617c-upgrade-guard-test.sh: PASS.
+- git diff --check: PASS.
+- Push to origin/r12/integration: BLOCKED by transient GitHub connection reset. No remote success is claimed.
+- Excluded TASK-04 contaminated branches and TASK-06 contaminated upgrade branch. No production driver changes were integrated.
+
