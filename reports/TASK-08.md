@@ -15,3 +15,11 @@
 ## Temporary issue IDs
 - TASK-08-001: exact-source patch application unverified.
 - TASK-08-002: aggregated vendor patch provenance needs upstream mapping.
+
+## Continuation review
+- Status: BLOCKED
+- Scope rechecked: upstream source provenance, numeric patch ordering, duplicate paths, and generic-before-target ordering only.
+- Exact blocker: `target/linux/generic/kernel-6.18` is a 118-byte pointer file, not a Linux kernel source checkout. The repository contains generic patch directories (`backport-6.18`, `pending-6.18`, `hack-6.18`) but no complete extracted generic patch application tree or kernel sources. Therefore `git apply --check` / quilt application cannot be executed against the target source. Hunk counts are intentionally not used as a substitute.
+- Evidence: `Get-ChildItem target/linux/generic/kernel-6.18` shows a regular file; no `Makefile`, `Kconfig`, or kernel source hierarchy is present beneath it. `target/linux/generic/PATCHES.md` confirms generic patches precede target patches.
+- Ordering review: RTL9617C patch filenames are monotonically ordered 300, 305, 314, 317, 401, 402, 650-657, 660, 700, 730. No duplicate target source path was found across target patch files in the prior scan. No vendor bundle was split or rewritten.
+- Required unblock: provide the exact Linux 6.18 source checkout plus complete generic patch inputs at the intended OpenWrt revision, then run the authorized full patch application and record the exact command/output.
