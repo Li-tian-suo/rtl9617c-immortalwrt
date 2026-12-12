@@ -12,5 +12,5 @@
 - Cross-module change requests: Integration should confirm ownership of `package/base-files/files/lib/upgrade/nand.sh` and `package/utils/fitblk/files/fit.sh` under the shared-upgrade boundary.
 - Dependencies: Existing DRV-152/153/154 changes are in the fixed baseline and are not duplicated here.
 - Regression risk: Report-only commit. NAND/UBI behavior is unchanged.
-- Rollback SHA: `ROLLBACK_SHA` is the report commit SHA listed by the final delivery. Reverting that one commit removes the TASK-06 report without touching baseline code.
+- Rollback SHA: `8dd3538267e4d6a23e2d5755e230671d5767385b`. Reverting the original report commit removes the TASK-06 report without touching baseline code.
 - Temporary issue IDs: None, because no new confirmed issue was found.
