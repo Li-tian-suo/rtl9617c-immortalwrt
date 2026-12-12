@@ -1,6 +1,6 @@
 # TASK-03
 - Baseline: 4ff0c5d7d6881644adc83e7fb94fe56ae8f54239
-- Branch / HEAD: BRANCH_NAME / 4ff0c5d7d6881644adc83e7fb94fe56ae8f54239
+- Branch / HEAD: r12/task-03-wifi / 28e9c61
 - Status: STATIC_REVIEWED
 - Files and functions checked: rtl9617c-wifi.c wifi_ingress, wifi_receive, wifi_add/del, wifi_event, rtl_wifi_start/stop; ni_wifi.c queue stop/start and peer route; rtl9617c-wifi.h ABI.
 - Confirmed issues: No safe code defect proven statically. Ingress intentionally falls back on GSO, partial checksum, multicast, unsupported protocols, malformed PPPoE and VLAN-copy failure. Stop unregisters notifier before detaching ports under RTNL.
@@ -11,3 +11,4 @@
 - Dependencies: mac80211 netdev notifier, netfilter netdev ingress, NI queue manager and FE peer API.
 - Regression risk: Report only.
 - Rollback commit: revert task commit.
+
