@@ -31,3 +31,14 @@ No production changes. Remove this documentation commit if the coordinator instr
 
 ## Temporary identifiers
 No TASK-01-001 fix was assigned because no authorized source path was available.
+
+## TASK-01-001 review
+- Scope reviewed: 
+i/ni_dma.c, 
+i/ni_main.c, 
+i/ni_qm.c, 
+i/ni_wifi.c, and FE sources under the authorized directories.
+- Confirmed source evidence: TX publication uses dma_wmb() before VP write; ring availability reserves guard descriptors; DMA stop disables VPs, resets engine, then drains slots; WiFi VP stop drains before RX buffer release; idle timer uses lock/recheck handshake.
+- No additional deterministic defect was found without hardware/register semantics. Potential FE restore/retry and WFO idle interactions remain BLOCKED pending call-site/runtime evidence.
+- No production source changed in this substage. No build or runtime test claimed.
+
