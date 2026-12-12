@@ -1,0 +1,14 @@
+# TASK-06
+- Baseline: `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`
+- Branch / HEAD: `r12/task-06-nand-upgrade` / `388f883` before this report commit
+- Status: STATIC_REVIEWED
+- Files and functions checked: `target/linux/rtl9617c/base-files/lib/upgrade/platform.sh` (`platform_check_image`, `platform_do_upgrade`); `package/base-files/files/lib/upgrade/nand.sh` (`nand_attach_ubi`, `nand_do_upgrade`); `package/utils/fitblk/files/fit.sh` (`fit_release_dev`, `fit_do_upgrade`); `scripts/rtl9617c-upgrade-guard-test.sh`; requested RTL9617C NAND directory (absent); RTL9617C patch files `401-*` and `402-*`.
+- Confirmed issues: No new confirmed defect. Existing protection rejects unsupported boards and invalid FIT metadata, clears overrides, fixes UBI/FIT targets, prevents automatic UBI format, and aborts strict upgrades when FIT release fails or remains present.
+- Actual fixes / commits: No code change was justified. Audit report only. Existing prior commits were preserved.
+- Test evidence: `bash scripts/rtl9617c-upgrade-guard-test.sh` -> all 30 scenarios PASS. Standalone `sh` is unavailable on this Windows host. No formal build, cloud build, flash, or real UBI/ioctl operation was run.
+- Unresolved issues: Stub tests do not prove BusyBox, FITBLK ioctl, UBI attach, kernel remove-work timing, or NAND power-loss recovery. Matrix-listed `target/linux/rtl9617c/files-6.18/rtl9617c/nand/**` is absent and needs integration reconciliation. No protected data was touched.
+- Cross-module change requests: Integration should confirm ownership of `package/base-files/files/lib/upgrade/nand.sh` and `package/utils/fitblk/files/fit.sh`.
+- Dependencies: Existing DRV-152/153/154 changes and upgrade guard test in the fixed baseline.
+- Regression risk: Report-only change. Upgrade behavior is unchanged.
+- Rollback commit: Revert this report commit only.
+- Temporary issue IDs: None, because no new confirmed issue was found.
