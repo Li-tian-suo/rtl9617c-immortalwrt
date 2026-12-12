@@ -8,3 +8,8 @@
 6. Before a single user-approved build, verify all board profiles and fallback paths. Flashing and factory/EEPROM/calibration writes require separate explicit approval.
 
 Branch: `r12/integration`. No task branch is merged merely because it is pushed.
+
+## Coordinator authority
+
+See COORDINATOR.md. The coordinator owns branch admission, code review, formal DRV numbering, integration commits, regression evidence, and release-candidate preparation. A pushed branch is only evidence for review, never automatic merge approval.
+
