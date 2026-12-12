@@ -24,3 +24,19 @@ No formal build, flash, protected-area write, or hardware test was performed. Th
 | TASK-09 | `origin/r12/task-09-ci-precheck` | `259033f` | Adds read-only CI precheck script | REVIEWABLE, shell execution blocked on Windows host |
 
 The remote fetch was intermittent during this refresh, but all listed refs were present in the local remote-tracking cache. TASK-03 still has no `origin/r12/task-03-wifi` ref and remains a naming correction item.
+
+## Latest nine-task completion check (2026-12-12)
+
+All nine task refs are now present in remote-tracking state and descend from the fixed baseline. Delivery is accepted as a review input, not as a merge or release approval.
+
+- TASK-01 `9221ce8`: audit report only; FE/NI/WFO source unchanged.
+- TASK-02 `c8142f4`: PON audit only; runtime O1-O5/TX evidence remains blocked.
+- TASK-03 `c330d47`: branch metadata corrected; Wi-Fi audit only.
+- TASK-04 `c8729d4`: offload audit plus read-only diagnostic/documentation changes; inspect coordination-file and shared-path boundary before merge.
+- TASK-05 `64999ea`: board/profile path inventory; no DTS source fix.
+- TASK-06 `d977802`: NAND audit only; 30-scenario shell-stub evidence, no real UBI/ioctl proof.
+- TASK-07 `113eb47`: base-driver audit; explicitly BLOCKED on hardware semantics.
+- TASK-08 `6fc8b25`: patch hygiene audit; exact kernel patch apply remains unverified.
+- TASK-09 `259033f`: read-only CI precheck; execution is BLOCKED on the Windows host and requires POSIX shell evidence.
+
+Next integration gate: normalize report locations and task names, split TASK-04 unrelated coordination artifacts, run permitted static/precheck evidence, then prepare a review-only integration branch. No formal build or flash is authorized by this check.
