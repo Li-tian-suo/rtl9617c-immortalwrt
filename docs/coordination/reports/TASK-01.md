@@ -29,3 +29,4 @@
 ## 跨模块依赖与冲突
 - 依赖 `rtl9617c-packages` 中 WFO 驱动、固件、LuCI/netifd 实现及原厂 VP idle/stop 契约。
 - 当前未发现本任务工作区内冲突。其他专项分支尚未建立公共 coordination 文档。
+origin/codex/rtl9617c-platform-review 与 origin/codex/rtl9617c-upstream-maintenance 报告已读取；未发现文件冲突。
