@@ -53,3 +53,12 @@ Next integration gate: normalize report locations and task names, split TASK-04 
 - Push to origin/r12/integration: BLOCKED by transient GitHub connection reset. No remote success is claimed.
 - Excluded TASK-04 contaminated branches and TASK-06 contaminated upgrade branch. No production driver changes were integrated.
 
+
+## Final report archive checkpoint 2026-12-12
+
+- Integration HEAD: a735d8 after adding the clean TASK-04 audit report.
+- Reports present: TASK-01 through TASK-09 under docs/coordination/reports/.
+- TASK-09 and upgrade-guard shell syntax plus Git whitespace checks: PASS in Git for Windows Bash.
+- TASK-09 end-to-end execution: not claimed because the temporary-worktree runtime path was not validated.
+- Remote push to origin/r12/integration: still blocked by GitHub connection failure.
+
