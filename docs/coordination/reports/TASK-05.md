@@ -32,3 +32,28 @@
 - 本次临时审查编号：`TASK-05-001`。
 - 本次无代码修复，回滚点为起始 commit `4ff0c5d`。
 - 未发现 TASK-05 写集内的并发冲突。报告位于协作报告目录，属于交付所需文档。
+
+## 八个 profile 路径清单（TASK-05-002）
+
+| profile | DTS 路径 | image 定义 |
+|---|---|---|
+| youhua_pt1500_h10_2p5g | `target/linux/rtl9617c/dts/rtl9617c-pt1500-h10-2p5g.dts` | `target/linux/rtl9617c/image/Makefile` |
+| youhua_pt1500_h01_2p5g | `target/linux/rtl9617c/dts/rtl9617c-pt1500-h01-2p5g.dts` | `target/linux/rtl9617c/image/Makefile` |
+| youhua_pt1570_h10_cu_2p5g | `target/linux/rtl9617c/dts/rtl9617c-pt1570-h10-cu.dts` | `target/linux/rtl9617c/image/Makefile` |
+| tianyi_tyfza1_2p5g | `target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfza1-2p5g.dts` | `target/linux/rtl9617c/image/Makefile` |
+| tianyi_tyfza1_4ge | `target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfza1-4ge.dts` | `target/linux/rtl9617c/image/Makefile` |
+| tianyi_tyfza1_2p5g_asic | `target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfza1-2p5g-asic.dts` | `target/linux/rtl9617c/image/Makefile` |
+| tianyi_tyfza1_4ge_asic | `target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfza1-4ge-asic.dts` | `target/linux/rtl9617c/image/Makefile` |
+| youhua_pt1570_r10_4ge | `target/linux/rtl9617c/dts/rtl9617c-pt1570-r10-4ge.dts` | `target/linux/rtl9617c/image/Makefile` |
+
+公共依赖路径为 `target/linux/rtl9617c/dts/rtk-taurus.dtsi`、`target/linux/rtl9617c/config-6.18` 和 `target/linux/rtl9617c/image/Makefile`。
+
+## 缺失项
+
+- 固定基线中缺少 `AGENTS.md`、`docs/coordination/START-HERE.md` 和 `docs/coordination/REPORT-TEMPLATE.md`，因此无法在该基线复核这些文件的具体规则内容。
+- 没有原厂 DTS/FIT 对照、板上 GPIO 实测、BOSA 上电时序或八个 profile 的编译产物，不能宣称 profile build 或 runtime 通过。
+- 未发现缺失的八个 DTS 或 image profile 定义。上述路径均按静态目录和 Makefile 清单核对。
+
+## TASK-02 依赖
+
+TASK-02 需要确认 PON 驱动消费以下 DTS 属性的实际语义和初始化顺序：`realtek,optical-front-end`、`tx-disable-gpios`、`realtek,burst-polarity`、`realtek,los-invert`、PON NVMEM cell 名称及 `status = "okay"`。TASK-05 不改变这些属性，等待 TASK-02 提供 O1→O5、TX fault、LOS、BOSA I²C 和 OMCI readiness 实机证据。
