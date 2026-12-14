@@ -1,0 +1,52 @@
+name: RTL9617C R13 kernel patch replay
+on:
+  push:
+    branches: ['r13/prepare']
+    paths:
+      - '.github/workflows/rtl9617c-r13-prepare.yml'
+      - 'scripts/rtl9617c-*.sh'
+      - 'target/linux/rtl9617c/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rtl9617c-prepare-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run shell checks and mocked upgrade scenarios
+        run: |
+          sh scripts/rtl9617c-ci-precheck.sh 53711d18612c07579888533a1dd2594b8e7df0aa
+          sh scripts/rtl9617c-upgrade-guard-test.sh
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison gawk gettext libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev libelf-dev libtool-bin file wget zstd quilt
+      - name: Resolve target configuration
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          expected=$(grep "^src-git rtl9617c " feeds.conf.default | cut -d "^" -f2)
+          test "$(git -C feeds/rtl9617c rev-parse HEAD)" = "$expected"
+          cp configs/rtl9617c-full.config .config
+          make defconfig
+          grep -Fx 'CONFIG_TARGET_rtl9617c=y' .config
+      - name: Prepare Linux without building firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          make -j2 target/linux/prepare V=s 2>&1 | tee "$RUNNER_TEMP/prepare.log"
+          compgen -G 'build_dir/target-*/linux-rtl9617c*/linux-6.18*/.prepared*'
+          for patch in target/linux/rtl9617c/patches-6.18/*.patch; do
+            grep -F -- "${patch##*/}" "$RUNNER_TEMP/prepare.log" >/dev/null || {
+              echo "::error::Missing patch evidence for $patch"
+              exit 1
+            }
+          done
