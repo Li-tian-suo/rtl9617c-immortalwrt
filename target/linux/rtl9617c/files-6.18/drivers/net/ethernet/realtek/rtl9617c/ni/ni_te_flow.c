@@ -1133,36 +1133,43 @@ static void te_hostpol_resolve(struct rtl_te_hostpol *h, unsigned int entry)
 }
 
 /*
- * Program one direction: read the live profile, replace only CIR/PIR and
- * write it back (the vendor rate path uses profile flags 0x1B, CIR/PIR only,
- * so CBS/PBS are never touched).  A rate of 0 programs the highest encodable
- * rate, which is the numeric value the vendor treats as "no limit" while
- * keeping the slot counting.
+ * Program one direction with CIR = PIR and rate-scaled CBS/PBS.
+ *
+ * A rate of 0 programs the highest encodable rate and max burst (4095),
+ * which is the numeric value the vendor treats as "no limit" while keeping
+ * the slot counting.  Active rate limits scale CBS/PBS in 256-byte units
+ * (~128 ms per bucket, min 16 KiB = 64 units) so low upload caps (e.g.
+ * 1..10 Mbps) do not burst ~2 MiB above the configured limit.
  */
 static int te_hostpol_program_rate(struct rtl_te_flow *te, unsigned int slot,
 				   u32 kbps)
 {
 	struct rtl_te_policer_profile p;
 	u32 words[3];
-	u16 hi, lo;
+	u16 hi, lo, burst;
 	int ret;
 
-	if (!kbps || kbps >= RTL_TE_HOSTPOL_RATE_MAX)
+	if (!kbps || kbps >= RTL_TE_HOSTPOL_RATE_MAX) {
 		kbps = RTL_TE_HOSTPOL_RATE_MAX;
+		burst = L3TE_POL_BURST_MAX;
+	} else {
+		burst = (u16)clamp_t(u32, kbps / 16u,
+				     RTL_TE_HOSTPOL_BURST_MIN,
+				     L3TE_POL_BURST_MAX);
+	}
 
 	ret = te_policer_encode_rate((u64)kbps * 1000u, &hi, &lo);
 	if (ret)
 		return ret;
 
-	ret = te_pol_profile_read(te, L3TE_POL_FLOW_ACC, L3TE_POL_FLOW_IDX_BITS,
-				  slot, words);
-	if (ret)
-		return ret;
-	te_policer_unpack(words, &p);
-	p.cir_hi = hi;
-	p.cir_lo = lo;
-	p.pir_hi = hi;
-	p.pir_lo = lo;		/* CIR = PIR (_rtk_fc_g3L3Policer_set) */
+	p = (struct rtl_te_policer_profile){
+		.cir_hi = hi,
+		.cir_lo = lo,
+		.cbs = burst,
+		.pir_hi = hi,
+		.pir_lo = lo,	/* CIR = PIR (_rtk_fc_g3L3Policer_set) */
+		.pbs = burst,
+	};
 	te_policer_pack(&p, words);
 	return te_pol_profile_write(te, L3TE_POL_FLOW_ACC,
 				    L3TE_POL_FLOW_IDX_BITS, slot, words);
@@ -1726,11 +1733,14 @@ int rtl_te_audit_set_enabled(struct rtl_te_flow *te, bool enable)
 		return -EINVAL;
 
 	mutex_lock(&te->audit_ctl_lock);
+	was_enabled = READ_ONCE(te->audit_enabled);
 	if (enable) {
 		ret = te_audit_program_pol2(te);
 		if (!ret) {
-			/* Drain stale hardware MIB counts without polluting stats. */
-			te_audit_mib_sample_groups(te, true, true);
+			if (!was_enabled) {
+				/* Drain stale hardware MIB counts only on false -> true transition. */
+				te_audit_mib_sample_groups(te, true, true);
+			}
 			spin_lock_irqsave(&te->lock, flags);
 			WRITE_ONCE(te->audit_enabled, true);
 			spin_unlock_irqrestore(&te->lock, flags);
@@ -1776,6 +1786,7 @@ int rtl_te_audit_set_rate(struct rtl_te_flow *te, u8 grp,
 	    dl_kbps > L3TE_POL_RATE_MAX_KBPS)
 		return -EINVAL;
 
+	mutex_lock(&te->audit_ctl_lock);
 	spin_lock_irqsave(&te->lock, flags);
 	ret = te_group_depth_ready(te);
 	if (!ret)
@@ -1800,6 +1811,7 @@ int rtl_te_audit_set_rate(struct rtl_te_flow *te, u8 grp,
 		}
 	}
 	spin_unlock_irqrestore(&te->lock, flags);
+	mutex_unlock(&te->audit_ctl_lock);
 	return ret;
 }
 
@@ -1812,10 +1824,13 @@ int rtl_te_audit_clear_rates(struct rtl_te_flow *te)
 	if (!te)
 		return -EINVAL;
 
-	spin_lock_irqsave(&te->lock, flags);
+	mutex_lock(&te->audit_ctl_lock);
 	for (g = 1; g < RTL_TE_AUDIT_GROUPS; g++) {
-		if (!te->audit[g].ul_kbps && !te->audit[g].dl_kbps)
+		spin_lock_irqsave(&te->lock, flags);
+		if (!te->audit[g].ul_kbps && !te->audit[g].dl_kbps) {
+			spin_unlock_irqrestore(&te->lock, flags);
 			continue;
+		}
 		if (!test_bit(g, te->group_slots)) {
 			int r = te_audit_program_slot_locked(te, g, 0);
 			if (!ret && r)
@@ -1830,9 +1845,13 @@ int rtl_te_audit_clear_rates(struct rtl_te_flow *te)
 		}
 		te->audit[g].ul_kbps = 0;
 		te->audit[g].dl_kbps = 0;
+		spin_unlock_irqrestore(&te->lock, flags);
+		cond_resched();
 	}
+	spin_lock_irqsave(&te->lock, flags);
 	te_audit_sync_bank_cfg_locked(te);
 	spin_unlock_irqrestore(&te->lock, flags);
+	mutex_unlock(&te->audit_ctl_lock);
 	return ret;
 }
 
@@ -3676,7 +3695,28 @@ static int te_hostpol_cmd_mib(struct rtl_te_flow *te, char **tok,
 	u64 rx = 0, tx = 0;
 	int ret;
 
-	if (ntok != 1 || te_parse_u32(tok[0], &entry))
+	if (ntok != 1)
+		return -EINVAL;
+
+	if (!strcmp(tok[0], "all")) {
+		unsigned int i;
+
+		for (i = 0; i < RTL_TE_HOSTPOL_ENTRIES; i++) {
+			spin_lock_irqsave(&te->lock, flags);
+			if (!te->hostpol[i].used) {
+				spin_unlock_irqrestore(&te->lock, flags);
+				continue;
+			}
+			ret = te_hostpol_mib_sample_locked(te, (u8)i, &rx, &tx,
+							   NULL);
+			spin_unlock_irqrestore(&te->lock, flags);
+			if (ret && ret != -ENOENT)
+				return ret;
+		}
+		return 0;
+	}
+
+	if (te_parse_u32(tok[0], &entry))
 		return -EINVAL;
 	if (entry >= RTL_TE_HOSTPOL_ENTRIES)
 		return -EINVAL;
@@ -3691,19 +3731,19 @@ static int te_hostpol_cmd_mib(struct rtl_te_flow *te, char **tok,
 	if (ret)
 		return ret;
 
-	dev_info(te->dev,
-		 "hostpol[%u] raw ingress bytes=%llu/%llu pkt=%llu/%llu | egress bytes=%llu/%llu pkt=%llu/%llu\n",
-		 entry,
-		 raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[4],
-		 raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[5],
-		 raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[0],
-		 raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[1],
-		 raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[4],
-		 raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[5],
-		 raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[0],
-		 raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[1]);
-	dev_info(te->dev, "hostpol[%u] accumulated rx=%llu tx=%llu\n",
-		 entry, rx, tx);
+	dev_dbg(te->dev,
+		"hostpol[%u] raw ingress bytes=%llu/%llu pkt=%llu/%llu | egress bytes=%llu/%llu pkt=%llu/%llu\n",
+		entry,
+		raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[4],
+		raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[5],
+		raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[0],
+		raw[RTL_TE_HOSTPOL_DIR_INGRESS].cnt[1],
+		raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[4],
+		raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[5],
+		raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[0],
+		raw[RTL_TE_HOSTPOL_DIR_EGRESS].cnt[1]);
+	dev_dbg(te->dev, "hostpol[%u] accumulated rx=%llu tx=%llu\n",
+		entry, rx, tx);
 	return 0;
 }
 
