@@ -2183,6 +2183,7 @@ static void rtl_ni_qm_deliver(struct rtl_ni_rxq *rxq, struct sk_buff *skb,
 			wifi->receive(wifi, napi, skb, wifi_forwarded);
 		} else {
 			atomic_long_inc(&ni->rx_dropped);
+			atomic_long_inc(&ni->rx_drop_wifi);
 			dev_kfree_skb_any(skb);
 		}
 		rcu_read_unlock();
@@ -2199,6 +2200,7 @@ static void rtl_ni_qm_deliver(struct rtl_ni_rxq *rxq, struct sk_buff *skb,
 					  source | (FIELD_GET(QM_HDR_POL, h0) << 8));
 		} else {
 			atomic_long_inc(&ni->rx_dropped);
+			atomic_long_inc(&ni->rx_drop_source);
 			dev_kfree_skb_any(skb);
 		}
 		rcu_read_unlock();
@@ -2208,6 +2210,7 @@ static void rtl_ni_qm_deliver(struct rtl_ni_rxq *rxq, struct sk_buff *skb,
 	dev = rcu_dereference(ni->rx_dev[source]);
 	if (!dev || !netif_running(dev)) {
 		atomic_long_inc(&ni->rx_dropped);
+		atomic_long_inc(&ni->rx_drop_lan);
 		dev_kfree_skb_any(skb);
 		rcu_read_unlock();
 		return;
@@ -2368,6 +2371,7 @@ int rtl_ni_qm_poll(struct rtl_ni_rxq *rxq, int budget)
 					}
 					page_pool_put_full_page(rxq->pool, new_page, true);
 					atomic_long_inc(&ni->rx_dropped);
+					atomic_long_inc(&ni->rx_drop_alloc);
 					dma_sync_single_for_device(ni->dev,
 								   (dma_addr_t)dma + RTL_NI_QM_HEADROOM,
 								   sync_len,
@@ -2384,6 +2388,7 @@ int rtl_ni_qm_poll(struct rtl_ni_rxq *rxq, int budget)
 				cb_pkts++;
 			} else {
 				atomic_long_inc(&ni->rx_dropped);
+				atomic_long_inc(&ni->rx_drop_alloc);
 			}
 			dma_sync_single_for_device(ni->dev,
 						   (dma_addr_t)dma + RTL_NI_QM_HEADROOM,
