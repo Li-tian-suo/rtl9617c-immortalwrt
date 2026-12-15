@@ -318,6 +318,13 @@ int rtl9617c_wifi_setup_tc(struct net_device *netdev, enum tc_setup_type type,
 {
 	struct device *ni = READ_ONCE(wifi_ni);
 
+	/* AP_VLAN has no FE port. Let nftables fall back to software when
+	 * a flowtable device prefix matches a new WDS interface.
+	 */
+	if (netdev->ieee80211_ptr &&
+	    netdev->ieee80211_ptr->iftype == NL80211_IFTYPE_AP_VLAN)
+		return -EOPNOTSUPP;
+
 	if (!ni)
 		return -ENODEV;
 	return rtl9617c_ni_fe_setup_tc(ni, netdev, type, data);
