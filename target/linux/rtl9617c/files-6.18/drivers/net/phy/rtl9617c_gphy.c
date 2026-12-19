@@ -275,7 +275,7 @@ static void *rtl9617c_read_nvmem_pair(struct phy_device *phydev,
 			cell_name = fallback;
 			cell = of_nvmem_cell_get(np, fallback);
 		}
-		if (PTR_ERR(cell) == -EPROBE_DEFER) {
+		if (IS_ERR(cell) && PTR_ERR(cell) == -EPROBE_DEFER) {
 			int state = driver_deferred_probe_check_state(&phydev->mdio.dev);
 
 			of_node_put(np);

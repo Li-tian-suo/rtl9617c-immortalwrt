@@ -82,7 +82,8 @@ static const unsigned int rtl_fe_saved_regs[] = {
 	RTL_FE_KEY_PROFILE(7), RTL_FE_PARSER_CFG,
 	RTL_FE_ACTION_GROUP(0), RTL_FE_ACTION_GROUP(1), RTL_FE_ACTION_GROUP(2),
 	RTL_FE_ACTION_GROUP(3), RTL_FE_ACTION_GROUP(4),
-	RTL_L2TM_ES_CTRL, RTL_L2TM_ES_SCH_CFG0(13), RTL_L2TM_ES_VOQ3_0_W(13),
+	RTL_L2TM_ES_CTRL, RTL_L2TM_ES_SCH_CFG0(12),
+	RTL_L2TM_ES_SCH_CFG0(13), RTL_L2TM_ES_VOQ3_0_W(13),
 	RTL_NI_GLB_NIRX_L3FE_DEMUX_CFG0,
 	RTL_FE_TPID0, RTL_FE_TPID1, RTL_FE_TPID2,
 	RTL_FE_PPP_PROTOCOL0, RTL_FE_PPP_PROTOCOL1, RTL_FE_CONTROL,
@@ -2707,6 +2708,7 @@ static void rtl_fe_rule_key(const struct rtl_fe_rule *data,
 static bool rtl_fe_port_ready(const struct rtl_fe_port *port)
 {
 	return !port->retired && port->bindings && tc_can_offload(port->netdev) &&
+	       (port->source != FE_SOURCE_WIFI || port->wifi_id) &&
 	       (port->source != FE_SOURCE_PON || port->fe->pon_attached);
 }
 
@@ -3190,8 +3192,11 @@ static int rtl_fe_install_tunnel(struct rtl_fe *fe,
 	key.gre_ack = data->tunnel_gre_ack;
 	ether_addr_copy(key.outer_smac, data->source);
 	ether_addr_copy(key.outer_dmac, data->destination);
-	if (data->tunnel_type == RTL_FE_DUAL_TYPE_VXLAN && data->tunnel_dport)
-		rtl_fe_tunnel_vxlan_dport_ensure(fe, data->tunnel_dport);
+	if (data->tunnel_type == RTL_FE_DUAL_TYPE_VXLAN && data->tunnel_dport) {
+		ret = rtl_fe_tunnel_vxlan_dport_ensure(fe, data->tunnel_dport);
+		if (ret)
+			return ret;
+	}
 	key.cls_profile = data->input->source == FE_SOURCE_PON ? 0 : 1;
 	key.param_hash = data->tunnel_decap ? 0 : rtl_fe_interface_value(flow);
 	if (data->tunnel_type == RTL_FE_DUAL_TYPE_IP4INIP6 ||
@@ -3220,14 +3225,16 @@ static int rtl_fe_install_tunnel(struct rtl_fe *fe,
 	}
 
 	if (binding->need_cls_program) {
+		/* Mark the reserved pair before the first hardware write. A
+		 * failed write may have armed part of the pair, so rollback
+		 * must disarm it before returning any tunnel resources.
+		 */
+		ret = rtl_fe_tunnel_flow_mark_cls(fe, flow->dual_index);
+		if (ret)
+			return ret;
 		ret = rtl_fe_install_tunnel_cls(fe, data, binding);
 		if (ret)
 			return ret;
-		ret = rtl_fe_tunnel_flow_mark_cls(fe, flow->dual_index);
-		if (ret) {
-			rtl_fe_cls_clear_pair(fe, binding->cls_index);
-			return ret;
-		}
 	}
 
 	return 0;
@@ -3636,16 +3643,16 @@ static int rtl_fe_block_cb(enum tc_setup_type type, void *type_data, void *priv)
 static int rtl_fe_flush_locked(struct rtl_fe *fe, struct rtl_fe_port *port)
 {
 	struct rtl_fe_flow *flow, *next;
-	int ret;
+	int ret = 0, err;
 
 	list_for_each_entry_safe(flow, next, &fe->flows, list) {
 		if (flow->input != port && flow->output != port)
 			continue;
-		ret = rtl_fe_delete(fe, flow);
-		if (ret)
-			return ret;
+		err = rtl_fe_delete(fe, flow);
+		if (err && !ret)
+			ret = err;
 	}
-	return 0;
+	return ret;
 }
 
 static void rtl_fe_block_release(void *priv)
@@ -3768,6 +3775,7 @@ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
 			 unsigned int id)
 {
 	struct rtl_fe_port *port;
+	struct rtl_fe_flow *flow;
 	int ret;
 
 	if (!fe)
@@ -3776,6 +3784,15 @@ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
 	mutex_lock(&fe->lock);
 	port = rtl_fe_port_find(fe, netdev);
 	if (port) {
+		/* Do not change the identity of a port with outstanding flows. */
+		if (port->wifi_id != id) {
+			list_for_each_entry(flow, &fe->flows, list) {
+				if (flow->input == port || flow->output == port) {
+					mutex_unlock(&fe->lock);
+					return -EBUSY;
+				}
+			}
+		}
 		port->wifi_id = id;
 		port->llid = id;
 		netdev->hw_features |= NETIF_F_HW_TC;
@@ -3910,6 +3927,28 @@ int rtl_fe_flush_port(struct rtl_fe *fe, struct net_device *netdev)
 	return ret;
 }
 
+int rtl_fe_detach_wifi_port(struct rtl_fe *fe, struct net_device *netdev)
+{
+	struct rtl_fe_port *port;
+	int ret = 0;
+
+	if (!fe)
+		return 0;
+
+	mutex_lock(&fe->lock);
+	port = rtl_fe_port_find(fe, netdev);
+	if (port && port->source == FE_SOURCE_WIFI) {
+		/* Keep block bindings across DOWN/UP, but stop new offloads. */
+		port->wifi_id = 0;
+		rtl_fe_wifi_forget_port(fe, port);
+		ret = rtl_fe_flush_locked(fe, port);
+		if (ret)
+			fe->error = ret;
+	}
+	mutex_unlock(&fe->lock);
+	return ret;
+}
+
 int rtl_fe_set_itu_paths(struct rtl_fe *fe, struct net_device *netdev,
 			 const struct rtl_itu_paths *paths)
 {
@@ -3974,9 +4013,16 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
 		if (ret)
 			return ret;
 	}
+	/* A failed delete may outlive a successful hardware restore. */
+	if (!list_empty(&fe->flows))
+		return -EBUSY;
 	ret = rtl_fe_prepare(fe);
 	if (ret) {
-		rtl_fe_restore(fe);
+		int restore_ret = rtl_fe_restore(fe);
+
+		if (restore_ret)
+			dev_err(fe->dev, "FE prepare failed: %d, restore failed: %d\n",
+				ret, restore_ret);
 		return ret;
 	}
 
@@ -4010,16 +4056,16 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
 static int rtl_fe_flush_source_locked(struct rtl_fe *fe, unsigned int source)
 {
 	struct rtl_fe_port *port;
-	int ret;
+	int ret = 0, err;
 
 	list_for_each_entry(port, &fe->ports, list) {
 		if (port->source != source)
 			continue;
-		ret = rtl_fe_flush_locked(fe, port);
-		if (ret)
-			return ret;
+		err = rtl_fe_flush_locked(fe, port);
+		if (err && !ret)
+			ret = err;
 	}
-	return 0;
+	return ret;
 }
 
 int rtl_fe_pon_attach(struct rtl_fe *fe, bool attach)
@@ -4882,10 +4928,12 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 	struct rtl_fe_dest_mac *dm, *dm_next;
 	struct rtl_fe_flow *flow, *flow_next;
 	struct rtl_fe_port *port, *next;
+	int ret;
 
 	if (!fe)
 		return;
 
+	rtl_fe_napt6_unpublish(fe);
 	debugfs_remove_recursive(fe->debugfs);
 	unregister_netdevice_notifier(&fe->netdev_nb);
 	unregister_netevent_notifier(&fe->neigh_nb);
@@ -4893,13 +4941,17 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 	rtl_fe_mcast_l3_stop(fe->mcast_l3);
 	rtl_fe_bridge_stop(fe->bridge);
 	mutex_lock(&fe->lock);
-	rtl_fe_disable_locked(fe);
+	ret = rtl_fe_disable_locked(fe);
 	mutex_unlock(&fe->lock);
+	if (ret)
+		dev_err(fe->dev, "FE teardown failed: %d; hardware quiescence not confirmed\n",
+			ret);
+	/* No retry or accounting work may access the managers after exit. */
+	disable_delayed_work_sync(&fe->age_work);
+	disable_delayed_work_sync(&fe->cleanup_work);
+	disable_delayed_work_sync(&fe->acct_work);
 	rtl_fe_cls_exit(fe);
 	rtl_fe_napt6_exit(fe);
-	cancel_delayed_work_sync(&fe->cleanup_work);
-	cancel_delayed_work_sync(&fe->acct_work);
-	cancel_delayed_work_sync(&fe->age_work);
 	if (fe->mirror_enabled) {
 		mutex_lock(&fe->lock);
 		fe->mirror_enabled = false;
@@ -4917,7 +4969,10 @@ void rtl_fe_destroy(struct rtl_fe *fe)
 		list_del_init(&flow->bridge_list);
 		list_del_init(&flow->mcast_l3_list);
 		list_del(&flow->list);
-		kfree(flow);
+		if (flow->hashed)
+			rhashtable_remove_fast(&fe->cookies, &flow->node,
+					       rtl_fe_flow_params);
+		kfree_rcu(flow, rcu);
 	}
 	list_for_each_entry_safe(dm, dm_next, &fe->dest_macs, list) {
 		list_del(&dm->list);

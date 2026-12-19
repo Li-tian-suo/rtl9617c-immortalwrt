@@ -261,6 +261,22 @@ int rtl_fe_napt6_prefix_add(struct rtl_fe *fe, u64 prefix,
 		if (!n->prefixes[i].refs ||
 		    n->prefixes[i].prefix != prefix)
 			continue;
+		if (n->prefixes[i].refs == U16_MAX) {
+			ret = -EOVERFLOW;
+			goto unlock;
+		}
+		/* A failed final delete may have partially cleared this slot. */
+		{
+			u64 hw_prefix;
+
+			ret = rtl_fe_napt6_prefix_read(fe, i, &hw_prefix);
+			if (ret)
+				goto unlock;
+			if (hw_prefix != prefix) {
+				ret = -EIO;
+				goto unlock;
+			}
+		}
 		n->prefixes[i].refs++;
 		*index = i;
 		ret = 0;
@@ -653,16 +669,22 @@ int rtl_fe_napt6_init(struct rtl_fe *fe)
 	return 0;
 }
 
+/* Serialize with any parameter-triggered reload before teardown. */
+void rtl_fe_napt6_unpublish(struct rtl_fe *fe)
+{
+	mutex_lock(&rtl_fe_napt6_reg_lock);
+	if (rtl_fe_napt6_fe == fe)
+		rtl_fe_napt6_fe = NULL;
+	mutex_unlock(&rtl_fe_napt6_reg_lock);
+}
+
 void rtl_fe_napt6_exit(struct rtl_fe *fe)
 {
 	struct rtl_fe_napt6 *n;
 
 	if (!fe || !fe->napt6)
 		return;
-	mutex_lock(&rtl_fe_napt6_reg_lock);
-	if (rtl_fe_napt6_fe == fe)
-		rtl_fe_napt6_fe = NULL;
-	mutex_unlock(&rtl_fe_napt6_reg_lock);
+	rtl_fe_napt6_unpublish(fe);
 	n = fe->napt6;
 	fe->napt6 = NULL;
 	mutex_destroy(&n->lock);

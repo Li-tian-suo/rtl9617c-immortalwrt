@@ -118,6 +118,7 @@ struct rtl_fe_napt6 {
 };
 
 int rtl_fe_napt6_init(struct rtl_fe *fe);
+void rtl_fe_napt6_unpublish(struct rtl_fe *fe);
 void rtl_fe_napt6_exit(struct rtl_fe *fe);
 void rtl_fe_napt6_debugfs_init(struct rtl_fe *fe);
 bool rtl_fe_napt6_mode_enabled(void);

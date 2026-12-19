@@ -106,7 +106,8 @@ struct taurus_lane_core {
 static int taurus_lane_serdes_config(struct taurus_lane *lane, bool enable)
 {
 	struct device *dev = lane->core->dev;
-	u32 off, val;
+	phys_addr_t off;
+	u32 val;
 	int i;
 
 	if (!lane->serdes_addr || !lane->serdes_size)
@@ -138,7 +139,9 @@ static int taurus_lane_serdes_config(struct taurus_lane *lane, bool enable)
 			off = (phys_addr_t)lane->cfg[i].addr - lane->serdes_addr;
 			val = lane->cfg[i].val;
 
-			if (off + sizeof(u32) <= lane->serdes_size)
+			if (lane->serdes_size >= sizeof(u32) &&
+			    off <= lane->serdes_size - sizeof(u32) &&
+			    IS_ALIGNED(off, sizeof(u32)))
 				writel(val, lane->serdes_base + off);
 		}
 		return 0;
@@ -154,6 +157,8 @@ static int taurus_lane_serdes_config(struct taurus_lane *lane, bool enable)
 	case TAURUS_PHY_S3_USB:
 		break;
 	case TAURUS_PHY_S3_SGMII:
+		if (lane->serdes_size < 0x20)
+			return -EINVAL;
 		writel(0x5359, lane->serdes_base + 0x001c);
 		break;
 	}
@@ -193,6 +198,7 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
 	u32 ctrl_en_set_m, ctrl_en_clr_m;
 	u32 pwr_en_set_m, pwr_en_clr_m, pwr_dis_set_m;
 	u32 ctrl_v, pwr_v;
+	int ret;
 
 	switch (lane->id) {
 	case TAURUS_PHY_S0_PCIE0:
@@ -300,6 +306,15 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
 
 	mutex_lock(&core->lock);
 
+	/* Resolve optional lane MMIO before changing shared power controls. */
+	if (enable && lane->serdes_size) {
+		ret = taurus_lane_serdes_config(lane, false);
+		if (ret) {
+			mutex_unlock(&core->lock);
+			return ret;
+		}
+	}
+
 	if (core->glb) {
 		if (enable) {
 			regmap_update_bits(core->glb, core->ctrl_off,
@@ -331,12 +346,14 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
 		writel(pwr_v, core->reg_pwr);
 	}
 
+	ret = 0;
+	if (enable && lane->serdes_size)
+		ret = taurus_lane_serdes_config(lane, true);
+	if (!ret)
+		ret = taurus_lane_sgmii_config(lane, enable);
 	mutex_unlock(&core->lock);
 
-	taurus_lane_serdes_config(lane, enable);
-	taurus_lane_sgmii_config(lane, enable);
-
-	return 0;
+	return ret;
 }
 
 static int taurus_lane_power_on(struct phy *p)
@@ -359,11 +376,11 @@ static const struct phy_ops taurus_lane_ops = {
 	.owner = THIS_MODULE,
 };
 
-static void taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
+static int taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
 				     struct taurus_lane *p)
 {
-	phys_addr_t serdes[2];
-	int ret, size, cnt;
+	u64 serdes[2];
+	int ret, size, cnt, i;
 
 	ret = of_property_read_u64_array(np, "serdes-reg", serdes, 2);
 	if (ret) {
@@ -372,30 +389,48 @@ static void taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
 		p->serdes_size = 0;
 		p->serdes_base = NULL;
 
-		return;
+		return of_find_property(np, "serdes-reg", NULL) ? ret : 0;
 	}
 
 	p->dts_name = (char *)np->name;
 	p->serdes_addr = serdes[0];
 	p->serdes_size = serdes[1];
 	p->serdes_base = NULL;
+	if (!p->serdes_addr || p->serdes_size < sizeof(u32) ||
+	    !IS_ALIGNED(p->serdes_addr, sizeof(u32)))
+		return -EINVAL;
 
 	size = sizeof(struct taurus_lane_cfg);
 	p->cfg_cnt = of_property_count_elems_of_size(np, "serdes-cfg", size);
 	if (p->cfg_cnt > 0) {
 		p->cfg = devm_kmalloc_array(dev, p->cfg_cnt, size, GFP_KERNEL);
-		if (!p->cfg) {
-			p->cfg_cnt = 0;
-			return;
-		}
+		if (!p->cfg)
+			return -ENOMEM;
 
-		cnt = p->cfg_cnt * sizeof(struct taurus_lane_cfg) / sizeof(u32);
-		of_property_read_u32_array(np, "serdes-cfg", (u32 *)p->cfg,
-					   cnt);
+		cnt = p->cfg_cnt * (sizeof(struct taurus_lane_cfg) / sizeof(u32));
+		ret = of_property_read_u32_array(np, "serdes-cfg", (u32 *)p->cfg,
+						cnt);
+		if (ret)
+			return ret;
+		for (i = 0; i < p->cfg_cnt; i++) {
+			phys_addr_t off;
+
+			if (p->cfg[i].addr < p->serdes_addr)
+				return -EINVAL;
+			off = (phys_addr_t)p->cfg[i].addr - p->serdes_addr;
+			if (!IS_ALIGNED(off, sizeof(u32)) ||
+			    off > p->serdes_size - sizeof(u32))
+				return -EINVAL;
+		}
 	} else {
+		if (of_find_property(np, "serdes-cfg", NULL))
+			return p->cfg_cnt < 0 ? p->cfg_cnt : -EINVAL;
 		p->cfg_cnt = 0;
 		p->cfg = NULL;
+		if (p->id == TAURUS_PHY_S3_SGMII && p->serdes_size < 0x20)
+			return -EINVAL;
 	}
+	return 0;
 }
 
 static int taurus_lane_probe(struct platform_device *pdev)
@@ -404,7 +439,7 @@ static int taurus_lane_probe(struct platform_device *pdev)
 	struct device_node *node = dev->of_node;
 	struct taurus_lane_core *core;
 	struct phy_provider *provider;
-	struct resource *res;
+	struct resource *res, *pwr_res;
 
 	if (of_get_child_count(node) == 0) {
 		dev_err(dev, "PHY no child node\n");
@@ -418,15 +453,14 @@ static int taurus_lane_probe(struct platform_device *pdev)
 	core->dev = dev;
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "control");
-	if (!res)
+	pwr_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
+	if (!res || !pwr_res || resource_size(res) < sizeof(u32) ||
+	    resource_size(pwr_res) < sizeof(u32) ||
+	    !IS_ALIGNED(res->start, sizeof(u32)) ||
+	    !IS_ALIGNED(pwr_res->start, sizeof(u32)))
 		return -EINVAL;
 	if (res->start >= TAURUS_GLOBAL_BASE &&
 	    res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
-		struct resource *pwr_res;
-
-		pwr_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
-		if (!pwr_res)
-			return -EINVAL;
 		if (pwr_res->start >= TAURUS_GLOBAL_BASE &&
 		    pwr_res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
 			struct regmap *glb;
@@ -445,10 +479,7 @@ static int taurus_lane_probe(struct platform_device *pdev)
 		if (!core->reg_ctrl)
 			return -ENOMEM;
 
-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
-		if (!res)
-			return -EINVAL;
-		core->reg_pwr = devm_ioremap(dev, res->start, resource_size(res));
+		core->reg_pwr = devm_ioremap(dev, pwr_res->start, resource_size(pwr_res));
 		if (!core->reg_pwr)
 			return -ENOMEM;
 	}
@@ -458,11 +489,16 @@ static int taurus_lane_probe(struct platform_device *pdev)
 	for_each_available_child_of_node_scoped(node, child) {
 		unsigned int id;
 		struct taurus_lane *p;
+		int ret;
 
 		if (of_property_read_u32(child, "reg", &id)) {
 			dev_err(dev, "missing reg property\n");
 			return -EINVAL;
 		}
+
+		if (id == TAURUS_PHY_S3_SGMII &&
+		    resource_size(res) < TAURUS_PHY_SGMII_PCS_CONTROL + sizeof(u32))
+			return dev_err_probe(dev, -EINVAL, "SGMII control resource too small\n");
 
 		if (id >= TAURUS_PHY_NUMS) {
 			dev_err(dev, "invalid PHY id: %u\n", id);
@@ -482,7 +518,9 @@ static int taurus_lane_probe(struct platform_device *pdev)
 		p->core = core;
 		p->id = id;
 
-		taurus_lane_serdes_probe(dev, child, p);
+		ret = taurus_lane_serdes_probe(dev, child, p);
+		if (ret)
+			return dev_err_probe(dev, ret, "invalid lane %u SerDes configuration\n", id);
 
 		phy_set_drvdata(p->phy, p);
 	}

@@ -162,12 +162,15 @@ void rtl_pon_omci_receive(struct rtl9617c_pon *pon, struct napi_struct *napi,
 	if (!dev || !netif_running(dev) || rtl_pon_mode_is_epon(READ_ONCE(pon->mode)) ||
 	    (source & 255) != 7)
 		goto drop;
+	if (!pskb_may_pull(skb, min(skb->len, 20U)))
+		goto drop;
 	offset = rtl_omci_receive_offset(skb->data, skb->len);
-	if (!offset)
+	if (!offset || !pskb_may_pull(skb, offset + min(skb->len - offset, 10U)))
 		goto drop;
 	skb_pull(skb, offset);
 	body = rtl_omci_body_length(skb->data, skb->len);
-	if (!body || body > RTL_OMCI_MAX_BODY || skb->len < body + 4)
+	if (!body || body > RTL_OMCI_MAX_BODY ||
+	    !pskb_may_pull(skb, body + 4))
 		goto drop;
 	if (READ_ONCE(pon->mode) == RTL_PON_GPON) {
 		if (get_unaligned_be32(skb->data + body) != rtl_omci_gpon_crc(skb->data, body)) {
@@ -182,7 +185,8 @@ void rtl_pon_omci_receive(struct rtl9617c_pon *pon, struct napi_struct *napi,
 			goto drop;
 		}
 	}
-	skb_trim(skb, body);
+	if (pskb_trim(skb, body))
+		goto drop;
 	skb->dev = dev;
 	skb->protocol = htons(ETH_P_802_2);
 	skb->pkt_type = PACKET_HOST;

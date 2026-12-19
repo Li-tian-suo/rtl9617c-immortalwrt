@@ -5,6 +5,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/io.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/phy/phy.h>
@@ -62,6 +63,8 @@ struct taurus_usb3_phy {
 	int auto_cal;
 	int support_xtal_40;
 	struct clk *bus_clk;
+	struct mutex power_lock;
+	bool serdes_powered;
 	spinlock_t lock;
 };
 
@@ -80,12 +83,18 @@ static inline void taurus_usb3_phy_write(struct taurus_usb3_phy *taurus_phy,
 	writel(data, taurus_phy->serdes_regbase + offset);
 }
 
-static void taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
+static int taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
 {
 	u32 reg_val = 0;
 	unsigned long flags;
+	int ret;
 
-	phy_power_on(taurus_phy->serdes_phy);
+	if (taurus_phy->serdes_powered)
+		return 0;
+	ret = phy_power_on(taurus_phy->serdes_phy);
+	if (ret)
+		return ret;
+	taurus_phy->serdes_powered = true;
 	msleep(20);
 
 	spin_lock_irqsave(&taurus_phy->lock, flags);
@@ -95,6 +104,7 @@ static void taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
 		    USB3CFG_PHY_VAUX_RESET_U2_PORT1);
 	writel(reg_val, taurus_phy->phy_regbase + USB3CFG_CNTRL_OFFSET);
 	spin_unlock_irqrestore(&taurus_phy->lock, flags);
+	return 0;
 }
 
 static void taurus_usb3_rx_term_setup(struct taurus_usb3_phy *taurus_phy)
@@ -133,6 +143,8 @@ static int taurus_usb3_phy_calibration(struct taurus_usb3_phy *taurus_phy)
 	do {
 		reg = taurus_usb3_phy_read(taurus_phy, 0x0b);
 		range = FIELD_GET(USB3PHY_RX_OFFSET_RANGE_MASK, reg);
+		if (range >= FIELD_MAX(USB3PHY_RX_OFFSET_RANGE_MASK))
+			break;
 		range++;
 		reg &= ~USB3PHY_RX_OFFSET_RANGE_MASK;
 		reg |= FIELD_PREP(USB3PHY_RX_OFFSET_RANGE_MASK, range);
@@ -168,8 +180,12 @@ static int taurus_usb3_phy_init(struct usb_phy *phy)
 	u8 *addr = taurus_phy->phy_data->addr;
 	u16 *data = taurus_phy->phy_data->data;
 	int size = taurus_phy->phy_data->size;
-	int index;
+	int index, ret;
 
+	mutex_lock(&taurus_phy->power_lock);
+	ret = taurus_usb3_host_reset(taurus_phy);
+	if (ret)
+		goto unlock;
 	dev_info(phy->dev, "USB3 PHY version: %s\n", taurus_phy->phy_data->ver);
 
 	for (index = 0; index < size; index++)
@@ -182,15 +198,25 @@ static int taurus_usb3_phy_init(struct usb_phy *phy)
 
 	if (taurus_phy->auto_cal)
 		taurus_usb3_phy_calibration(taurus_phy);
-
-	return 0;
+unlock:
+	mutex_unlock(&taurus_phy->power_lock);
+	return ret;
 }
 
 static void taurus_usb3_phy_shutdown(struct usb_phy *phy)
 {
 	struct taurus_usb3_phy *taurus_phy = (struct taurus_usb3_phy *)phy;
 
-	phy_power_off(taurus_phy->serdes_phy);
+	mutex_lock(&taurus_phy->power_lock);
+	if (taurus_phy->serdes_powered) {
+		int ret = phy_power_off(taurus_phy->serdes_phy);
+
+		if (!ret)
+			taurus_phy->serdes_powered = false;
+		else
+			dev_warn(phy->dev, "USB3 PHY power-off failed: %d\n", ret);
+	}
+	mutex_unlock(&taurus_phy->power_lock);
 }
 
 static int taurus_usb3_phy_set_suspend(struct usb_phy *phy, int suspend)
@@ -299,7 +325,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 	struct resource *res;
 	int ret = 0;
 	const char *size, *addr, *val, *ver;
-	int addr_size, data_size;
+	int addr_size, data_size, i;
 	const struct usb3_phy_data *driver_data;
 
 	taurus_usb_phy = devm_kzalloc(dev, sizeof(*taurus_usb_phy), GFP_KERNEL);
@@ -318,20 +344,14 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 
 	taurus_usb_phy->vbus = devm_gpiod_get_optional(dev, "usb-vbus",
 						      GPIOD_OUT_LOW);
-	if (IS_ERR(taurus_usb_phy->vbus)) {
-		if (PTR_ERR(taurus_usb_phy->vbus) == -EPROBE_DEFER)
-			return -EPROBE_DEFER;
-		dev_info(dev, "USB3-port VBUS GPIO get failed, ignored\n");
-		taurus_usb_phy->vbus = NULL;
-	}
+	if (IS_ERR(taurus_usb_phy->vbus))
+		return dev_err_probe(dev, PTR_ERR(taurus_usb_phy->vbus),
+				     "failed to get USB3 VBUS GPIO\n");
 
 	taurus_usb_phy->bus_clk = devm_clk_get_optional_enabled(dev, NULL);
-	if (IS_ERR(taurus_usb_phy->bus_clk)) {
-		if (PTR_ERR(taurus_usb_phy->bus_clk) == -EPROBE_DEFER)
-			return -EPROBE_DEFER;
-		dev_info(dev, "get usb bus clk failed and just ignored\n");
-		taurus_usb_phy->bus_clk = NULL;
-	}
+	if (IS_ERR(taurus_usb_phy->bus_clk))
+		return dev_err_probe(dev, PTR_ERR(taurus_usb_phy->bus_clk),
+				     "failed to enable USB3 bus clock\n");
 	driver_data = of_device_get_match_data(dev);
 	taurus_usb_phy->auto_cal = (int)driver_data->auto_cal;
 	taurus_usb_phy->support_xtal_40 = (int)driver_data->support_xtal_40;
@@ -347,6 +367,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 	taurus_usb_phy->phy.type = USB_PHY_TYPE_USB3;
 
 	spin_lock_init(&taurus_usb_phy->lock);
+	mutex_init(&taurus_usb_phy->power_lock);
 
 	phy_data = devm_kzalloc(dev, sizeof(*phy_data), GFP_KERNEL);
 	if (!phy_data)
@@ -429,12 +450,24 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
 			return PTR_ERR(taurus_usb_phy->serdes_regbase);
 	}
 
+	/* The DT supplies register indices; validate them before MMIO writes. */
+	if (resource_size(res) < sizeof(u32))
+		return -EINVAL;
+	for (i = 0; i < phy_data->size; i++)
+		if ((u32)phy_data->addr[i] * sizeof(u32) >
+		    resource_size(res) - sizeof(u32))
+			return dev_err_probe(dev, -EINVAL, "USB3 PHY register out of range\n");
+	if (taurus_usb_phy->auto_cal && resource_size(res) < 0x20 * sizeof(u32))
+		return -EINVAL;
+
 	platform_set_drvdata(pdev, taurus_usb_phy);
-	taurus_usb3_host_reset(taurus_usb_phy);
+	ret = taurus_usb3_host_reset(taurus_usb_phy);
+	if (ret)
+		return dev_err_probe(dev, ret, "USB3 host reset failed\n");
 
 	ret = usb_add_phy_dev(&taurus_usb_phy->phy);
 	if (ret)
-		goto err;
+		taurus_usb3_phy_shutdown(&taurus_usb_phy->phy);
 
 err:
 	return ret;
@@ -445,6 +478,7 @@ static void taurus_usb3_phy_remove(struct platform_device *pdev)
 	struct taurus_usb3_phy *taurus_usb_phy = platform_get_drvdata(pdev);
 
 	usb_remove_phy(&taurus_usb_phy->phy);
+	taurus_usb3_phy_shutdown(&taurus_usb_phy->phy);
 }
 
 static const struct of_device_id usbphy_taurus_dt_match[] = {

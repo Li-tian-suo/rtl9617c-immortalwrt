@@ -1619,7 +1619,8 @@ static bool rtl_fe_tunnel_session_match(const struct rtl_fe_tunnel_session *s,
 					const struct rtl_fe_tunnel_key *key,
 					size_t addr_len)
 {
-	if (!s->active || s->type != key->type || s->decap != key->decap)
+	if (!s->active || s->retiring || s->type != key->type ||
+	    s->decap != key->decap)
 		return false;
 	if (memcmp(s->src, key->src, addr_len) ||
 	    memcmp(s->dst, key->dst, addr_len))
@@ -1658,7 +1659,7 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
 	unsigned int i, phys, cls_slot = 0, cls_index = 0;
 	struct rtl_fe_tunnel *t;
 	size_t addr_len;
-	int ret;
+	int ret, cleanup;
 
 	if (!fe || !fe->tunnel)
 		return -ENODEV;
@@ -1744,6 +1745,7 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
 	}
 
 	t->sessions[i].active = true;
+	t->sessions[i].retiring = true; /* reserved, not yet shareable */
 	t->sessions[i].decap = key->decap;
 	t->sessions[i].two_slot_content = two_slots;
 	t->sessions[i].type = key->type;
@@ -1804,6 +1806,9 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
 		}
 	}
 
+	mutex_lock(&t->lock);
+	t->sessions[i].retiring = false;
+	mutex_unlock(&t->lock);
 	binding->dual_index = i;
 	binding->hash_eif = RTL_FE_DUAL_HASH_EIF_BASE + i;
 	binding->phys_eif = phys;
@@ -1812,7 +1817,22 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
 	return 0;
 
 err_clear_ctrl:
-	rtl_fe_dual_control_free(fe, i);
+	/* Hardware writes may have partially succeeded. Keep ownership until
+	 * all entries have been cleared, even with clear_on_free disabled.
+	 */
+	mutex_lock(&t->lock);
+	cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTROL, i);
+	if (!cleanup)
+		cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, i);
+	if (!cleanup && two_slots)
+		cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, i + 1);
+	mutex_unlock(&t->lock);
+	if (cleanup) {
+		dev_err_ratelimited(fe->dev,
+			"tunnel slot %u quarantined after setup failure: %d (cleanup %d)\n",
+			i, ret, cleanup);
+		return ret;
+	}
 err_free_eif:
 	rtl_fe_eif_free(fe, RTL_FE_DUAL_HASH_EIF_BASE + i);
 err_unreserve:
@@ -1891,7 +1911,6 @@ void rtl_fe_tunnel_flow_cls_cleared(struct rtl_fe *fe, unsigned int dual_index)
 {
 	struct rtl_fe_tunnel *t;
 	struct rtl_fe_tunnel_session *s;
-	unsigned int cls_slot;
 
 	if (!fe || !fe->tunnel || dual_index >= RTL_FE_DUAL_CONTROL_ENTRIES)
 		return;
@@ -1899,13 +1918,9 @@ void rtl_fe_tunnel_flow_cls_cleared(struct rtl_fe *fe, unsigned int dual_index)
 	t = fe->tunnel;
 	mutex_lock(&t->lock);
 	s = &t->sessions[dual_index];
-	if (s->active && s->cls_active) {
-		cls_slot = (s->cls_index % RTL_FE_CLS_KEY_PROFILE_ENTRIES) / 2;
-		if (s->cls_profile < RTL_FE_DUAL_CLS_PROFILES &&
-		    cls_slot < RTL_FE_DUAL_CLS_PAIR_SLOTS)
-			__clear_bit(cls_slot, t->cls_pairs[s->cls_profile]);
+	/* Keep the pair reserved until the entire session is released. */
+	if (s->active && s->cls_active)
 		s->cls_active = false;
-	}
 	mutex_unlock(&t->lock);
 }
 
@@ -1937,17 +1952,17 @@ int rtl_fe_tunnel_flow_put(struct rtl_fe *fe, unsigned int dual_index)
 		mutex_unlock(&t->lock);
 		return -EBUSY;
 	}
+	s->retiring = true;
 	two_slots = s->two_slot_content;
+	/* Keep all reservations until every hardware clear succeeds. */
+	ret = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTROL, dual_index);
+	if (!ret)
+		ret = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, dual_index);
+	if (!ret && two_slots)
+		ret = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, dual_index + 1);
 	mutex_unlock(&t->lock);
-
-	ret = rtl_fe_tunnel_release(fe, dual_index, dual_index);
 	if (ret)
 		return ret;
-	if (two_slots && dual_index + 1 < RTL_FE_DUAL_CONTENT_ENTRIES) {
-		ret = rtl_fe_dual_content_free(fe, dual_index + 1);
-		if (ret && ret != -ENOENT)
-			return ret;
-	}
 
 	ret = rtl_fe_eif_free(fe, RTL_FE_DUAL_HASH_EIF_BASE + dual_index);
 	if (ret && ret != -ENOENT)
@@ -1955,6 +1970,14 @@ int rtl_fe_tunnel_flow_put(struct rtl_fe *fe, unsigned int dual_index)
 
 	mutex_lock(&t->lock);
 	s = &t->sessions[dual_index];
+	__clear_bit(dual_index, t->control);
+	memset(&t->control_slot[dual_index], 0, sizeof(t->control_slot[0]));
+	__clear_bit(dual_index, t->content);
+	memset(&t->content_slot[dual_index], 0, sizeof(t->content_slot[0]));
+	if (two_slots) {
+		__clear_bit(dual_index + 1, t->content);
+		memset(&t->content_slot[dual_index + 1], 0, sizeof(t->content_slot[0]));
+	}
 	if (s->decap && s->cls_profile < RTL_FE_DUAL_CLS_PROFILES) {
 		unsigned int cls_slot =
 			(s->cls_index % RTL_FE_CLS_KEY_PROFILE_ENTRIES) / 2;
@@ -2057,8 +2080,10 @@ int rtl_fe_tunnel_vxlan_dport_ensure(struct rtl_fe *fe, u16 dport)
 		    t->vxlan_dports[i] == RTL_FE_L3PP_VXLAN_DPORT_DFT)
 			slot = i;
 	}
-	if (slot < 0)
-		slot = RTL_FE_L3PP_VXLAN_DPORT_SLOTS - 1;
+	if (slot < 0) {
+		mutex_unlock(&t->lock);
+		return -ENOSPC;
+	}
 	t->vxlan_dports[slot] = dport;
 	rtl_fe_vxlan_write_dports_locked(fe);
 	mutex_unlock(&t->lock);
@@ -2373,7 +2398,7 @@ static int rtl_fe_dual_parse_type(const char *token, unsigned int *type)
  * and Control to zero, FMR to 0xffffffff) unless clear_on_free=0; the DS-Lite
  * and 6RD flow parser is only active when the dual_hdr module parameter is set.
  */
-static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
+static ssize_t rtl_fe_dual_debugfs_write_locked(struct file *file,
 					 const char __user *ubuf,
 					 size_t count, loff_t *ppos)
 {
@@ -2431,6 +2456,35 @@ static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
 	token = rtl_fe_dual_token(&cursor);
 	if (!token || kstrtouint(token, 0, &index))
 		return -EINVAL;
+
+	/* FE lock serializes debug mutations against normal flow installation. */
+	mutex_lock(&t->lock);
+	if (sysfs_streq(cmd, "content-free") || sysfs_streq(cmd, "content-raw")) {
+		ret = index >= RTL_FE_DUAL_CONTENT_ENTRIES ? -EINVAL :
+		      t->content_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
+	} else if (sysfs_streq(cmd, "control-free") || sysfs_streq(cmd, "control-raw") ||
+		   sysfs_streq(cmd, "control-set")) {
+		ret = index >= RTL_FE_DUAL_CONTROL_ENTRIES ? -EINVAL :
+		      t->control_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
+	} else if (sysfs_streq(cmd, "fmr-free") || sysfs_streq(cmd, "fmr-set")) {
+		ret = index >= RTL_FE_DUAL_FMR_ENTRIES ? -EINVAL :
+		      t->fmr_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
+		if (!ret && fe->enabled)
+			ret = -EBUSY;
+	} else if (sysfs_streq(cmd, "eif-alloc") || sysfs_streq(cmd, "eif-free") ||
+		   sysfs_streq(cmd, "vxlan-dport") || sysfs_streq(cmd, "vxlan-sport-range") ||
+		   sysfs_streq(cmd, "ecn-check") || sysfs_streq(cmd, "6rd-remap") ||
+		   sysfs_streq(cmd, "mapt-cfg")) {
+		ret = fe->enabled ? -EBUSY : 0;
+		for (i = 0; !ret && i < RTL_FE_DUAL_CONTROL_ENTRIES; i++)
+			if (t->sessions[i].active)
+				ret = -EBUSY;
+	} else {
+		ret = 0;
+	}
+	mutex_unlock(&t->lock);
+	if (ret)
+		goto failed;
 
 	if (sysfs_streq(cmd, "content-free")) {
 		if (rtl_fe_dual_token(&cursor))
@@ -2735,6 +2789,20 @@ failed:
 	mutex_lock(&t->lock);
 	snprintf(t->last, sizeof(t->last), "%s failed: %d", cmd, ret);
 	mutex_unlock(&t->lock);
+	return ret;
+}
+
+static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
+					const char __user *ubuf,
+					size_t count, loff_t *ppos)
+{
+	struct seq_file *s = file->private_data;
+	struct rtl_fe *fe = s->private;
+	ssize_t ret;
+
+	mutex_lock(&fe->lock);
+	ret = rtl_fe_dual_debugfs_write_locked(file, ubuf, count, ppos);
+	mutex_unlock(&fe->lock);
 	return ret;
 }
 

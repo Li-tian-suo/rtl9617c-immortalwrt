@@ -211,6 +211,10 @@ void rtl_oam_receive(struct rtl9617c_ni_endpoint *endpoint, struct napi_struct *
 	unsigned int llid, offset, flow = source >> 8;
 
 	if (!rtl_pon_mode_is_epon(READ_ONCE(pon->mode))) {
+		if (!pskb_may_pull(skb, min(skb->len, 20U))) {
+			dev_kfree_skb_any(skb);
+			return;
+		}
 		if (rtl_omci_receive_offset(skb->data, skb->len))
 			rtl_pon_omci_receive(pon, napi, skb, source);
 		else

@@ -186,10 +186,12 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
 		goto unlock;
 	}
 	if (!pon->mac_prepared || !pon->puc_configured || !pon->pdc_configured ||
-	    !netif_running(pon->omci_device)) {
+	    !pon->omci_device || !netif_running(pon->omci_device)) {
 		ret = -EAGAIN;
 		goto unlock;
 	}
+	/* Arm recovery before the first SerDes activation attempt. */
+	pon->xgpon_auto_recover = true;
 	pon->xgpon_enabled = true;
 	pon->xgpon_omcc_ready = false;
 	pon->xgpon_aes = (struct rtl_xgpon_omcc_aes){};
@@ -213,9 +215,19 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
 	if (ret) {
 		pon->xgpon_enabled = false;
 		pon->xgpon_activation_error = ret;
+		/* XGTC may be reset-gated after SerDes failure. */
+		if (rtl_pon_xgtc_mac_ready(pon))
+			writel(0, pon->mac + RTL_XGTC_400C);
+		rtl_pon_update(pon->top_irq + 4, BIT(0), 0);
 		rtl_pon_update(pon->serdes_init, BIT(4), 0);
 		gpiod_set_value_cansleep(pon->tx_disable, 1);
 		netif_carrier_off(pon->omci_device);
+		if (!pon->xgpon_rogue_pending) {
+			mod_delayed_work(system_wq, &pon->xgpon_health_work,
+					 msecs_to_jiffies(5000));
+		} else {
+			pon->xgpon_auto_recover = false;
+		}
 		goto unlock;
 	}
 	pon->xgpon_last_state = readl(pon->mac + RTL_XGTC_4D30) & 7;
@@ -351,6 +363,7 @@ void rtl_pon_xgpon_irq(struct rtl9617c_pon *pon)
 	for (i = 0; i < count; i++) {
 		const u8 *packet = packets[i];
 
+		ret = 0;
 		if (status[order[i]] & BIT(15)) {
 			pon->ploam_mic_errors++;
 			continue;

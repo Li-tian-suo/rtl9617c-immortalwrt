@@ -25,7 +25,7 @@ static int taurus_otp_reg_read(void *context, unsigned int reg, void *_val,
 	struct taurus_otp_priv *priv = context;
 	u8 *val = _val;
 
-	if (reg + bytes > priv->size)
+	if (reg > priv->size || bytes > priv->size - reg)
 		return -EINVAL;
 
 	memcpy(val, priv->buf + reg, bytes);
@@ -100,7 +100,7 @@ static int taurus_otp_probe(struct platform_device *pdev)
 	arch_sync_dma_for_device(phyaddr, TAURUS_OTP_SIZE, DMA_BIDIRECTIONAL);
 	arm_smccc_smc(TAURUS_SVC_OTP_GPHY_PATCH_READ, 0, 0, phyaddr, 0, 0, 0, 0,
 		      &smc_res);
-	arch_sync_dma_for_cpu(phyaddr, TAURUS_OTP_SIZE, DMA_FROM_DEVICE);
+	arch_sync_dma_for_cpu(phyaddr, TAURUS_OTP_SIZE, DMA_BIDIRECTIONAL);
 	if (smc_res.a0) {
 		if (memchr_inv(smc_buf, 0, TAURUS_OTP_GPHY_PREFIX)) {
 			dev_err(&pdev->dev, "OTP read via SMC failed: 0x%lx\n",

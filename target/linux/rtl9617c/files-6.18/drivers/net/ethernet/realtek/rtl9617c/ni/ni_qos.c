@@ -74,24 +74,6 @@
 #define POL_CTRL0_IPG_MASK		GENMASK(10, 6)
 #define POL_CTRL0_UPDATE_MODE		BIT(13)
 
-struct rtl_ni_eee_state {
-	bool eee_enabled;
-	bool tx_lpi_enabled;
-	u32 tx_lpi_timer;
-	bool mac_lpi_active;
-};
-
-struct rtl_ni_qos_state {
-	bool fc_inited;
-	unsigned long police_cookie[NI_MAX_PORT_SLOTS];
-	bool police_active[NI_MAX_PORT_SLOTS];
-	u32 tbf_handle[NI_MAX_PORT_SLOTS];
-	u32 ets_handle[NI_MAX_PORT_SLOTS];
-	u32 ets_parent[NI_MAX_PORT_SLOTS];
-	struct rtl_ni_eee_state eee[NI_MAX_PORT_SLOTS];
-};
-
-static struct rtl_ni_qos_state qos_st;
 static DEFINE_MUTEX(qos_lock);
 
 static int l2te_wait_clear(struct rtl9617c_ni *ni, u32 reg)
@@ -111,7 +93,7 @@ void rtl_ni_fc_ext_init(struct rtl9617c_ni *ni)
 {
 	unsigned int i;
 
-	if (!ni || qos_st.fc_inited)
+	if (!ni || ni->qos.fc_inited)
 		return;
 
 	/* Note: L2TE_CB_GLB_THRSH (0x2dcc) & L2TE_FC_GLB_TIMER (0x2914) stay
@@ -124,7 +106,7 @@ void rtl_ni_fc_ext_init(struct rtl9617c_ni *ni)
 			     RXMUX_FC_THRSH_SDK_DFT);
 
 	rtl_ni_write(ni, RTL_NI_XGE6_RXPAUSE_CFG, XGE6_RXPAUSE_THRSH_DFT);
-	qos_st.fc_inited = true;
+	ni->qos.fc_inited = true;
 }
 
 static void rtl_ni_ge_set_pause_quanta(struct rtl9617c_ni *ni, unsigned int id,
@@ -220,7 +202,7 @@ void rtl_ni_eee_sync_link(struct rtl9617c_ni_port *port)
 	ndev = port->dev;
 
 	mutex_lock(&qos_lock);
-	es = &qos_st.eee[port->id];
+	es = &port->ni->qos.eee[port->id];
 	active = es->mac_lpi_active;
 	if (ndev && ndev->phydev)
 		active = ndev->phydev->enable_tx_lpi &&
@@ -243,7 +225,7 @@ int rtl_ni_eee_get(struct net_device *dev, struct ethtool_keee *eee)
 		u32 cfg0;
 
 		mutex_lock(&qos_lock);
-		eee->tx_lpi_timer = qos_st.eee[port->id].tx_lpi_timer;
+		eee->tx_lpi_timer = port->ni->qos.eee[port->id].tx_lpi_timer;
 		if (rtl_ni_is_ge(port->id)) {
 			cfg0 = rtl_ni_read(port->ni,
 					   RTL_NI_PORT_EEE_LPI_CFG0(port->id));
@@ -270,7 +252,7 @@ int rtl_ni_eee_set(struct net_device *dev, struct ethtool_keee *eee)
 
 	if (port->id < NI_MAX_PORT_SLOTS) {
 		mutex_lock(&qos_lock);
-		es = &qos_st.eee[port->id];
+		es = &port->ni->qos.eee[port->id];
 		es->eee_enabled = eee->eee_enabled;
 		es->tx_lpi_enabled = eee->tx_lpi_enabled;
 		es->tx_lpi_timer = eee->tx_lpi_timer;
@@ -296,8 +278,8 @@ int rtl_ni_mac_enable_tx_lpi(struct phylink_config *config, u32 timer,
 	port = netdev_priv(to_net_dev(config->dev));
 	mutex_lock(&qos_lock);
 	if (port->id < NI_MAX_PORT_SLOTS) {
-		qos_st.eee[port->id].mac_lpi_active = true;
-		qos_st.eee[port->id].tx_lpi_timer = timer;
+		port->ni->qos.eee[port->id].mac_lpi_active = true;
+		port->ni->qos.eee[port->id].tx_lpi_timer = timer;
 	}
 	rtl_ni_ge_apply_eee_hw(port->ni, port->id, true, timer);
 	mutex_unlock(&qos_lock);
@@ -315,7 +297,7 @@ void rtl_ni_mac_disable_tx_lpi(struct phylink_config *config)
 	port = netdev_priv(to_net_dev(config->dev));
 	mutex_lock(&qos_lock);
 	if (port->id < NI_MAX_PORT_SLOTS)
-		qos_st.eee[port->id].mac_lpi_active = false;
+		port->ni->qos.eee[port->id].mac_lpi_active = false;
 	rtl_ni_ge_apply_eee_hw(port->ni, port->id, false, 0);
 	mutex_unlock(&qos_lock);
 }
@@ -331,7 +313,7 @@ static void te_shaper_pack_words(bool enable, u64 rate_kbps, u32 burst_bytes,
 		rate_m = div_u64(rate_kbps, 1000ULL);
 		rate_k = (u32)(rate_kbps - (u64)rate_m * 1000ULL);
 		min_bs = max_t(u32, 1U, (rate_m + 511U) >> 9);
-		bs = clamp_t(u32, DIV_ROUND_UP(burst_bytes ?: 65536U, 256U),
+		bs = clamp_t(u32, DIV_ROUND_UP_ULL((u64)(burst_bytes ?: 65536U), 256U),
 			     min_bs, 0xfffU);
 		if (FIELD_GET(TE_SHP_STATE_MASK, old_data1) ==
 		    TE_SHP_STATE_ENABLE)
@@ -482,7 +464,7 @@ static int l3te_port_shaper_set_locked(struct rtl9617c_ni *ni,
 	return l2te_wait_clear(ni, RTL_L3TE_SHP_PORT_ACCESS);
 }
 
-static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
+static int l2te_port_policer_set_locked(struct rtl9617c_ni *ni, unsigned int port_id,
 				 bool enable, u64 cir_kbps, u64 pir_kbps,
 				 u32 burst_bytes)
 {
@@ -498,11 +480,11 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
 	pir_m = min_t(u64, div_u64(pir_kbps, 1000ULL), 0xffffU);
 	pir_k = min_t(u64, pir_kbps - (u64)pir_m * 1000ULL, 0x3ffU);
 	min_bs = max_t(u32, 1U, (max(cir_m, pir_m) + 511U) >> 9);
-	cbs = clamp_t(u32, DIV_ROUND_UP(burst_bytes ?: 4096U, 256U),
+	cbs = clamp_t(u32, DIV_ROUND_UP_ULL((u64)(burst_bytes ?: 4096U), 256U),
 		      min_bs, 0xfffU);
 	pbs = cbs;
 
-	mutex_lock(&qos_lock);
+	lockdep_assert_held(&qos_lock);
 	ret = l2te_wait_clear(ni, RTL_L2TE_POL_PORT_ACCESS);
 	if (ret)
 		goto out;
@@ -532,7 +514,6 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
 		   FIELD_PREP(POL_CTRL0_TYPE_MASK, type) |
 		   FIELD_PREP(POL_CTRL0_IPG_MASK, 20));
 out:
-	mutex_unlock(&qos_lock);
 	return ret;
 }
 
@@ -580,57 +561,116 @@ static bool ni_port_uses_lan_dq(struct rtl9617c_ni *ni, unsigned int port_id)
 	       (rtl_ni_is_ge(port_id) || port_id == RTL_NI_PORT_P6);
 }
 
+/* Restore only the affected port rows, not shared shaper enable bits. */
+static int te_shaper_restore_locked(struct rtl9617c_ni *ni, unsigned int id,
+				    bool l3, const u32 words[2])
+{
+	u32 access = l3 ? RTL_L3TE_SHP_PORT_ACCESS : RTL_L2TE_SHP_PORT_ACCESS;
+	u32 data0 = l3 ? RTL_L3TE_SHP_PORT_DATA0 : RTL_L2TE_SHP_PORT_DATA0;
+	u32 data1 = l3 ? RTL_L3TE_SHP_PORT_DATA1 : RTL_L2TE_SHP_PORT_DATA1;
+	int ret;
+
+	lockdep_assert_held(&qos_lock);
+	ret = l2te_wait_clear(ni, access);
+	if (ret)
+		return ret;
+	rtl_ni_write(ni, data0, words[0]);
+	rtl_ni_write(ni, data1, words[1]);
+	rtl_ni_write(ni, access, L2TE_ACC_BUSY | L2TE_ACC_RBW_WRITE | id);
+	return l2te_wait_clear(ni, access);
+}
+
+static int qos_tbf_restore_locked(struct rtl9617c_ni_port *port)
+{
+	struct rtl_ni_tbf_rollback *rb = &port->ni->qos.tbf_rollback[port->id];
+	int ret = 0, err;
+
+	if (rb->l3_pending) {
+		err = te_shaper_restore_locked(port->ni, NI_LAN_DQ_PORT(port->id),
+					       true, rb->l3);
+		if (!err)
+			rb->l3_pending = false;
+		else
+			ret = err;
+	}
+	if (rb->l2_pending) {
+		err = te_shaper_restore_locked(port->ni, port->id, false, rb->l2);
+		if (!err)
+			rb->l2_pending = false;
+		else if (!ret)
+			ret = err;
+	}
+	if (ret)
+		dev_err_ratelimited(port->ni->dev,
+				    "port %u TBF rollback incomplete: %d\n",
+				    port->id, ret);
+	return ret;
+}
+
 static int qos_setup_tbf(struct rtl9617c_ni_port *port,
 			 struct tc_tbf_qopt_offload *tbf)
 {
 	struct rtl9617c_ni *ni = port->ni;
-	u64 kbps;
-	int ret = 0, ret_l3 = 0;
+	struct rtl_ni_tbf_rollback *rb;
+	bool enable, l3;
+	u64 kbps = 0;
+	u32 burst = 0;
+	int ret;
 
 	if (!tbf || port->id >= NI_MAX_PORT_SLOTS || tbf->parent != TC_H_ROOT)
 		return -EOPNOTSUPP;
+	if (tbf->command != TC_TBF_REPLACE && tbf->command != TC_TBF_DESTROY)
+		return -EOPNOTSUPP;
+
+	enable = tbf->command == TC_TBF_REPLACE;
+	if (enable) {
+		kbps = div_u64(tbf->replace_params.rate.rate_bytes_ps, 125);
+		if (!kbps || kbps > 65535999ULL)
+			return -EOPNOTSUPP;
+		burst = tbf->replace_params.max_size;
+	}
 
 	mutex_lock(&qos_lock);
-	switch (tbf->command) {
-	case TC_TBF_REPLACE:
-		kbps = max_t(u64,
-			     div_u64(tbf->replace_params.rate.rate_bytes_ps * 8ULL,
-				     1000ULL),
-			     1ULL);
-		ret = l2te_port_shaper_set_locked(ni, port->id, true, kbps,
-						  tbf->replace_params.max_size);
+	rb = &port->ni->qos.tbf_rollback[port->id];
+	/* Never overwrite a snapshot needed to recover a failed transaction. */
+	ret = qos_tbf_restore_locked(port);
+	if (ret)
+		goto out;
+	if (!enable && port->ni->qos.tbf_handle[port->id] != tbf->handle)
+		goto out;
+
+	l3 = ni_port_uses_lan_dq(ni, port->id);
+	ret = l2te_port_shaper_read_locked(ni, port->id, &rb->l2[0], &rb->l2[1]);
+	if (ret)
+		goto out;
+	if (l3) {
+		ret = l3te_port_shaper_read_locked(ni, NI_LAN_DQ_PORT(port->id),
+						  &rb->l3[0], &rb->l3[1]);
 		if (ret)
-			break;
-		if (ni_port_uses_lan_dq(ni, port->id)) {
-			ret = l3te_port_shaper_set_locked(ni,
-							  NI_LAN_DQ_PORT(port->id),
-							  true, kbps,
-							  tbf->replace_params.max_size);
-			if (ret) {
-				if (!qos_st.tbf_handle[port->id])
-					l2te_port_shaper_set_locked(ni, port->id,
-								    false, 0, 0);
-				break;
-			}
-		}
-		qos_st.tbf_handle[port->id] = tbf->handle;
-		break;
-	case TC_TBF_DESTROY:
-		if (qos_st.tbf_handle[port->id] != tbf->handle)
-			break;
-		qos_st.tbf_handle[port->id] = 0;
-		ret = l2te_port_shaper_set_locked(ni, port->id, false, 0, 0);
-		if (ni_port_uses_lan_dq(ni, port->id))
-			ret_l3 = l3te_port_shaper_set_locked(ni,
-							     NI_LAN_DQ_PORT(port->id),
-							     false, 0, 0);
-		if (!ret)
-			ret = ret_l3;
-		break;
-	default:
-		ret = -EOPNOTSUPP;
-		break;
+			goto out;
 	}
+
+	/* An indirect write timeout is ambiguous: assume the row changed. */
+	rb->l2_pending = true;
+	ret = l2te_port_shaper_set_locked(ni, port->id, enable, kbps, burst);
+	if (ret)
+		goto rollback;
+	if (l3) {
+		rb->l3_pending = true;
+		ret = l3te_port_shaper_set_locked(ni, NI_LAN_DQ_PORT(port->id),
+						  enable, kbps, burst);
+		if (ret)
+			goto rollback;
+	}
+
+	rb->l2_pending = false;
+	rb->l3_pending = false;
+	port->ni->qos.tbf_handle[port->id] = enable ? tbf->handle : 0;
+	goto out;
+
+rollback:
+	qos_tbf_restore_locked(port);
+out:
 	mutex_unlock(&qos_lock);
 	return ret;
 }
@@ -646,8 +686,8 @@ static int qos_setup_mqprio(struct rtl9617c_ni_port *port,
 	/* Weight 0 = Strict Priority across all 8 hardware VoQs */
 	mutex_lock(&qos_lock);
 	if (port->id < NI_MAX_PORT_SLOTS) {
-		qos_st.ets_handle[port->id] = 0;
-		qos_st.ets_parent[port->id] = 0;
+		port->ni->qos.ets_handle[port->id] = 0;
+		port->ni->qos.ets_parent[port->id] = 0;
 	}
 	l2tm_es_set_weights(port->ni, port->id, weights);
 	mutex_unlock(&qos_lock);
@@ -704,7 +744,7 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
 	mutex_lock(&qos_lock);
 	switch (ets->command) {
 	case TC_ETS_REPLACE: {
-		u32 tbf_h = qos_st.tbf_handle[port->id];
+		u32 tbf_h = port->ni->qos.tbf_handle[port->id];
 
 		if (ets->parent != TC_H_ROOT &&
 		    (!tbf_h || ets->parent != TC_H_MAKE(tbf_h, 1))) {
@@ -715,17 +755,17 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
 		if (ret)
 			break;
 		l2tm_es_set_weights(port->ni, port->id, weights);
-		qos_st.ets_handle[port->id] = ets->handle;
-		qos_st.ets_parent[port->id] = ets->parent;
+		port->ni->qos.ets_handle[port->id] = ets->handle;
+		port->ni->qos.ets_parent[port->id] = ets->parent;
 		break;
 	}
 	case TC_ETS_DESTROY:
-		if (!qos_st.ets_handle[port->id] ||
-		    ets->handle != qos_st.ets_handle[port->id] ||
-		    ets->parent != qos_st.ets_parent[port->id])
+		if (!port->ni->qos.ets_handle[port->id] ||
+		    ets->handle != port->ni->qos.ets_handle[port->id] ||
+		    ets->parent != port->ni->qos.ets_parent[port->id])
 			break;
-		qos_st.ets_handle[port->id] = 0;
-		qos_st.ets_parent[port->id] = 0;
+		port->ni->qos.ets_handle[port->id] = 0;
+		port->ni->qos.ets_parent[port->id] = 0;
 		l2tm_es_set_weights(port->ni, port->id, weights);
 		break;
 	default:
@@ -736,23 +776,26 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
 	return ret;
 }
 
-static int qos_setup_flower(struct rtl9617c_ni_port *port,
+static int qos_setup_flower_locked(struct rtl9617c_ni_port *port,
 			    struct flow_cls_offload *f)
 {
 	const struct flow_action_entry *act;
-	u64 cir_kbps, pir_kbps, burst_bytes;
-	int i;
+	u64 cir_kbps, pir_kbps;
+	int i, ret;
 
 	if (port->id >= NI_MAX_PORT_SLOTS)
 		return -EOPNOTSUPP;
 
 	if (f->command == FLOW_CLS_DESTROY) {
-		if (qos_st.police_active[port->id] &&
-		    qos_st.police_cookie[port->id] == f->cookie) {
-			qos_st.police_active[port->id] = false;
-			qos_st.police_cookie[port->id] = 0;
-			return l2te_port_policer_set(port->ni, port->id, false,
-						     0, 0, 0);
+		if (port->ni->qos.police_active[port->id] &&
+		    port->ni->qos.police_cookie[port->id] == f->cookie) {
+			ret = l2te_port_policer_set_locked(port->ni, port->id, false,
+						   0, 0, 0);
+			if (!ret) {
+				port->ni->qos.police_active[port->id] = false;
+				port->ni->qos.police_cookie[port->id] = 0;
+			}
+			return ret;
 		}
 		return 0;
 	}
@@ -760,25 +803,70 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
 	if (f->command != FLOW_CLS_REPLACE || !f->rule)
 		return -EOPNOTSUPP;
 
+	/* Hardware meters the whole port, never an individual flower match. */
+	if (f->common.chain_index || f->common.protocol != htons(ETH_P_ALL) ||
+	    f->rule->match.dissector->used_keys &
+	    ~(BIT_ULL(FLOW_DISSECTOR_KEY_BASIC) | BIT_ULL(FLOW_DISSECTOR_KEY_CONTROL)))
+		return -EOPNOTSUPP;
+	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_BASIC)) {
+		struct flow_match_basic match;
+
+		flow_rule_match_basic(f->rule, &match);
+		if (match.mask->n_proto || match.mask->ip_proto)
+			return -EOPNOTSUPP;
+	}
+	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_CONTROL)) {
+		struct flow_match_control match;
+
+		flow_rule_match_control(f->rule, &match);
+		if (match.mask->addr_type || match.mask->flags || match.mask->thoff)
+			return -EOPNOTSUPP;
+	}
+
+	/* Only one port-wide policer is available per ingress port. */
+	if (port->ni->qos.police_active[port->id] &&
+	    port->ni->qos.police_cookie[port->id] != f->cookie)
+		return -EOPNOTSUPP;
+	if (f->rule->action.num_entries != 1)
+		return -EOPNOTSUPP;
+
 	flow_action_for_each(i, act, &f->rule->action) {
 		if (act->id != FLOW_ACTION_POLICE)
 			continue;
 
-		cir_kbps = div_u64(act->police.rate_bytes_ps * 8ULL, 1000ULL);
-		pir_kbps = max(cir_kbps,
-			       div_u64(act->police.peakrate_bytes_ps * 8ULL,
-				       1000ULL));
-		burst_bytes = div_u64(act->police.rate_bytes_ps *
-				      PSCHED_NS2TICKS(act->police.burst),
-				      PSCHED_TICKS_PER_SEC);
-		qos_st.police_cookie[port->id] = f->cookie;
-		qos_st.police_active[port->id] = true;
-		return l2te_port_policer_set(port->ni, port->id, true,
-					     cir_kbps, pir_kbps,
-					     (u32)burst_bytes);
+		if (!act->police.rate_bytes_ps || act->police.rate_pkt_ps ||
+		    act->police.avrate || act->police.exceed.act_id != FLOW_ACTION_DROP ||
+		    (act->police.notexceed.act_id != FLOW_ACTION_ACCEPT &&
+		     act->police.notexceed.act_id != FLOW_ACTION_PIPE))
+			return -EOPNOTSUPP;
+		cir_kbps = max_t(u64, div_u64(act->police.rate_bytes_ps, 125), 1);
+		pir_kbps = max(cir_kbps, div_u64(act->police.peakrate_bytes_ps, 125));
+		if (pir_kbps > 65535999ULL)
+			return -EOPNOTSUPP;
+		/* flow_action_entry.police.burst is already expressed in bytes. */
+		ret = l2te_port_policer_set_locked(port->ni, port->id, true,
+					   cir_kbps, pir_kbps, act->police.burst);
+		if (!ret) {
+			port->ni->qos.police_cookie[port->id] = f->cookie;
+			port->ni->qos.police_active[port->id] = true;
+		}
+		return ret;
 	}
 
 	return -EOPNOTSUPP;
+}
+
+static int qos_setup_flower(struct rtl9617c_ni_port *port,
+			    struct flow_cls_offload *f)
+{
+	int ret;
+
+	if (!f)
+		return -EINVAL;
+	mutex_lock(&qos_lock);
+	ret = qos_setup_flower_locked(port, f);
+	mutex_unlock(&qos_lock);
+	return ret;
 }
 
 static LIST_HEAD(rtl_ni_qos_block_cb_list);
@@ -876,8 +964,8 @@ static int rtl_ni_qos_shaper_show(struct seq_file *m, void *unused)
 		seq_printf(m,
 			   "port[%u] dev=%s tbf=0x%08x ets=0x%08x(parent=0x%08x) l2te(st=%u rate=%llukbps bs=%u) l2tm_w=%08x/%08x",
 			   i, port->dev ? port->dev->name : "-",
-			   qos_st.tbf_handle[i], qos_st.ets_handle[i],
-			   qos_st.ets_parent[i], l2_st, l2_kbps, l2_bs,
+			   ni->qos.tbf_handle[i], ni->qos.ets_handle[i],
+			   ni->qos.ets_parent[i], l2_st, l2_kbps, l2_bs,
 			   w30, w74);
 
 		if (ni_port_uses_lan_dq(ni, i)) {
@@ -894,6 +982,9 @@ static int rtl_ni_qos_shaper_show(struct seq_file *m, void *unused)
 				   " l3te_dq[%u](st=%u rate=%llukbps bs=%u) dq_w=%08x/%08x",
 				   dq, l3_st, l3_kbps, l3_bs, dq_w30, dq_w74);
 		}
+		seq_printf(m, " rollback_pending=%u/%u",
+			   ni->qos.tbf_rollback[i].l2_pending,
+			   ni->qos.tbf_rollback[i].l3_pending);
 		seq_putc(m, '\n');
 	}
 	mutex_unlock(&qos_lock);

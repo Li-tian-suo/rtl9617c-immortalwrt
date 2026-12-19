@@ -82,7 +82,7 @@ void rtl_pon_xgpon_health(struct work_struct *work)
 		unsigned int delay_ms;
 		u8 retries;
 
-		if (!pon->xgpon_auto_recover ||
+		if (!pon->xgpon_auto_recover || pon->xgpon_rogue_pending ||
 		    (pon->mode != RTL_PON_XGPON && pon->mode != RTL_PON_XGSPON))
 			goto unlock;
 		retries = pon->xgpon_auto_recover_retries;
@@ -91,8 +91,8 @@ void rtl_pon_xgpon_health(struct work_struct *work)
 			delay_ms = min_t(unsigned int, 60000U,
 					 5000U << min_t(u8, retries, 4));
 			pon->xgpon_auto_recover_retries = min_t(u8, retries + 1, 4);
-			schedule_delayed_work(&pon->xgpon_health_work,
-					      msecs_to_jiffies(delay_ms));
+			mod_delayed_work(system_wq, &pon->xgpon_health_work,
+					 msecs_to_jiffies(delay_ms));
 			goto unlock;
 		}
 		mutex_unlock(&pon->lock);
@@ -104,15 +104,15 @@ void rtl_pon_xgpon_health(struct work_struct *work)
 		if (!ret)
 			ret = rtl_pon_xgpon_activation_locked(pon, true);
 		mutex_lock(&pon->lock);
-		if (ret) {
+		if (ret && !pon->xgpon_rogue_pending) {
 			pon->xgpon_auto_recover = true;
 			pon->xgpon_activation_error = ret;
 			delay_ms = min_t(unsigned int, 60000U,
 					 5000U << min_t(u8, retries, 4));
 			pon->xgpon_auto_recover_retries = min_t(u8, retries + 1, 4);
 			if (pon->mode == RTL_PON_XGPON || pon->mode == RTL_PON_XGSPON)
-				schedule_delayed_work(&pon->xgpon_health_work,
-						      msecs_to_jiffies(delay_ms));
+				mod_delayed_work(system_wq, &pon->xgpon_health_work,
+						 msecs_to_jiffies(delay_ms));
 		}
 		goto unlock;
 	}
@@ -136,9 +136,10 @@ void rtl_pon_xgpon_health(struct work_struct *work)
 		goto reschedule;
 	state = readl(pon->mac + RTL_XGTC_4D30) & 7;
 	if (pon->xgpon_restore_pending) {
-		if (state < 3) {
+		if (state != 3) {
+			/* Require a fresh O5 interval before reopening business queues. */
 			pon->xgpon_restore_at = 0;
-		} else if (!pon->xgpon_restore_at && state == 3) {
+		} else if (!pon->xgpon_restore_at) {
 			for (unsigned int i = 1; i < 32; i++) {
 				u32 word = pon->xgpon_restore_tcont[i];
 
