@@ -22,8 +22,7 @@ Signed-off-by: TYFCA1 port <tyfca1@localhost>
 ---
 --- a/kernel/sched/syscalls.c
 +++ b/kernel/sched/syscalls.c
-@@ -203,7 +203,8 @@ int idle_cpu(int cpu)
- 		return 0;
+@@ -203,6 +203,7 @@ int idle_cpu(int cpu)
  
  	return 1;
  }

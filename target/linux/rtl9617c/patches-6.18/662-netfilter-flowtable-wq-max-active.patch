@@ -17,7 +17,7 @@ administrators can still tune max_active at runtime if needed.
 
 --- a/net/netfilter/nf_flow_table_offload.c
 +++ b/net/netfilter/nf_flow_table_offload.c
-@@ -1497,17 +1497,17 @@ EXPORT_SYMBOL_GPL(nf_flow_table_offload_
+@@ -1504,17 +1504,17 @@ EXPORT_SYMBOL_GPL(nf_flow_table_offload_
  int nf_flow_table_offload_init(void)
  {
  	nf_flow_offload_add_wq  = alloc_workqueue("nf_ft_offload_add",

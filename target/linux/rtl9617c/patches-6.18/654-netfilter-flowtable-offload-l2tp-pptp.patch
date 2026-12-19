@@ -50,7 +50,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  
  #include <linux/uaccess.h>
  
-@@ -608,9 +614,97 @@
+@@ -608,9 +614,98 @@
  	return err;
  }
  
@@ -83,6 +83,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 +
 +	dev = rt->dst.dev;
 +	if (!dev || dev == ctx->dev || (dev->flags & IFF_LOOPBACK) ||
++	    !net_eq(dev_net(dev), dev_net(ctx->dev)) ||
 +	    dst_xfrm(&rt->dst)) {
 +		ip_rt_put(rt);
 +		return -EOPNOTSUPP;
@@ -287,7 +288,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
  
  #include <asm/byteorder.h>
  #include <linux/atomic.h>
-@@ -123,8 +130,140 @@
+@@ -123,8 +130,141 @@
  
  static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
  
@@ -361,6 +362,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
 +	dst = &rt->dst;
 +	dev = dst->dev;
 +	if (!dev || dev == ctx->dev || (dev->flags & IFF_LOOPBACK) ||
++	    !net_eq(dev_net(dev), dev_net(ctx->dev)) ||
 +	    dst_xfrm(dst)) {
 +		dst_release(dst);
 +		goto out_put;

@@ -1,3 +1,8 @@
+Subject: [PATCH] netfilter flowtable pppoe teardown
+
+Consolidate independent changes; preserve original authors and sign-offs.
+
+650-netfilter-flowtable-offload-pppoe.patch
 From: lyq1996 <lyq123233@163.com>
 Subject: [PATCH] netfilter: flowtable: add PPPoE hardware offload support
 
@@ -6,11 +11,20 @@ RTL9617C hardware flow offload path.
 
 Signed-off-by: lyq1996 <lyq123233@163.com>
 
+652-netfilter-flowtable-teardown.patch
+From: lyq1996 <lyq123233@163.com>
+Subject: [PATCH] netfilter: flowtable: tear down flows bound to a netdevice
+
+Also tear down route type flows whose dst cache or direct xmit
+output device matches a device being unregistered or disappearing.
+
+Signed-off-by: lyq1996 <lyq123233@163.com>
+
 diff --git a/include/net/flow_offload.h b/include/net/flow_offload.h
 index 596ab9791..892642c28 100644
 --- a/include/net/flow_offload.h
 +++ b/include/net/flow_offload.h
-@@ -326,6 +326,7 @@ struct flow_action_entry {
+@@ -328,6 +328,7 @@ struct flow_action_entry {
  		} gate;
  		struct {				/* FLOW_ACTION_PPPOE_PUSH */
  			u16		sid;
@@ -50,7 +64,7 @@ index 8e3edc7c3..fbb8e3954 100644
  
  	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_META, meta);
  	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_CONTROL, control);
-@@ -164,6 +166,20 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
+@@ -169,6 +171,20 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
  	default:
  		return -EOPNOTSUPP;
  	}
@@ -71,7 +85,7 @@ index 8e3edc7c3..fbb8e3954 100644
  	mask->control.addr_type = 0xffff;
  	match->dissector.used_keys |= BIT_ULL(key->control.addr_type);
  	mask->basic.n_proto = 0xffff;
-@@ -726,6 +742,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
+@@ -742,6 +758,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
  		case htons(ETH_P_PPP_SES):
  			entry->id = FLOW_ACTION_PPPOE_PUSH;
  			entry->pppoe.sid = other_tuple->encap[i].id;
@@ -79,3 +93,51 @@ index 8e3edc7c3..fbb8e3954 100644
  			break;
  		case htons(ETH_P_8021Q):
  			entry->id = FLOW_ACTION_VLAN_PUSH;
+diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+index 49fdba34c..6e797d605 100644
+--- a/net/netfilter/nf_flow_table_core.c
++++ b/net/netfilter/nf_flow_table_core.c
+@@ -767,6 +767,21 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
+ }
+ EXPORT_SYMBOL_GPL(nf_flow_table_init);
+ 
++static bool nf_flow_tuple_uses_dev(const struct flow_offload_tuple *tuple,
++				   const struct net_device *dev)
++{
++	switch (tuple->xmit_type) {
++	case FLOW_OFFLOAD_XMIT_NEIGH:
++	case FLOW_OFFLOAD_XMIT_XFRM:
++		return tuple->dst_cache && tuple->dst_cache->dev == dev;
++	case FLOW_OFFLOAD_XMIT_DIRECT:
++		return tuple->out.ifidx == dev->ifindex ||
++		       tuple->out.hw_ifidx == dev->ifindex;
++	default:
++		return false;
++	}
++}
++
+ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+ 				     struct flow_offload *flow, void *data)
+ {
+@@ -779,7 +794,10 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+ 
+ 	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
+ 	    (flow->tuplehash[0].tuple.iifidx == dev->ifindex ||
+-	     flow->tuplehash[1].tuple.iifidx == dev->ifindex))
++	     flow->tuplehash[1].tuple.iifidx == dev->ifindex ||
++	     (flow->type == NF_FLOW_OFFLOAD_ROUTE &&
++	      (nf_flow_tuple_uses_dev(&flow->tuplehash[0].tuple, dev) ||
++	       nf_flow_tuple_uses_dev(&flow->tuplehash[1].tuple, dev)))))
+ 		flow_offload_teardown(flow);
+ }
+ 
+@@ -868,7 +886,8 @@ static int nf_flow_table_netdev_event(struct notifier_block *this,
+ {
+ 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+ 
+-	if (event != NETDEV_DOWN)
++	if (event != NETDEV_DOWN && event != NETDEV_CHANGEMTU &&
++	    (event != NETDEV_CHANGE || netif_carrier_ok(dev)))
+ 		return NOTIFY_DONE;
+ 
+ 	nf_flow_table_cleanup(dev);
