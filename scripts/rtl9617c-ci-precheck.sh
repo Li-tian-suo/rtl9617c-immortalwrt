@@ -26,9 +26,8 @@ import yaml
 
 with open(sys.argv[1], encoding="utf-8") as stream:
     workflow = yaml.load(stream, Loader=yaml.BaseLoader)
-push = workflow["on"]["push"]
-if not isinstance(push, dict) or push.get("branches") != ["master"]:
-    sys.exit("expected master-only push filter")
+if set(workflow["on"]) != {"workflow_dispatch"}:
+    sys.exit("expected manual-only firmware builds")
 uses = [step["uses"] for job in workflow["jobs"].values()
         for step in job.get("steps", []) if "uses" in step]
 if not any(ref.startswith("actions/checkout@") for ref in uses):

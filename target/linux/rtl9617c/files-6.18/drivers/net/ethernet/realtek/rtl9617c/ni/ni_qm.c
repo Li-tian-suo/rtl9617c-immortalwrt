@@ -1772,6 +1772,10 @@ int rtl_ni_qm_alloc(struct rtl9617c_ni *ni)
 			rtl_ni_qm_free(ni);
 			return -ENOMEM;
 		}
+		if (upper_32_bits(rxq->ring_dma + RTL_NI_QM_RING_SIZE * RTL_NI_QM_VOQS - 1)) {
+			rtl_ni_qm_free(ni);
+			return -ERANGE;
+		}
 	}
 
 	qm->dq = dmam_alloc_coherent(ni->dev, RTL_NI_DQ_SIZE, &qm->dq_dma,
@@ -1779,6 +1783,10 @@ int rtl_ni_qm_alloc(struct rtl9617c_ni *ni)
 	if (!qm->dq) {
 		rtl_ni_qm_free(ni);
 		return -ENOMEM;
+	}
+	if (upper_32_bits(qm->dq_dma + RTL_NI_DQ_SIZE - 1)) {
+		rtl_ni_qm_free(ni);
+		return -ERANGE;
 	}
 	ret = rtl_ni_qm_lan_dq_alloc(ni);
 	if (ret) {

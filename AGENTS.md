@@ -1,9 +1,9 @@
 # RTL9617C multi-session development rules
 
 ## Baseline and branches
-- The coordination baseline is `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`.
-- Every task uses a separate Git worktree and branch named `r12/task-xx-*`. Integration uses `r12/integration`.
-- Never edit `master`, the public development baseline, or another task worktree directly. Fetch before reading remote task branches.
+- master is the only persistent branch. Historical R12/R13 branch instructions are obsolete.
+- Keep a single main checkout and use tags for rollback. Never force-push master.
+- Replay local-patches/rtl9617c on complete upstream snapshots and verify the exported tree before publishing.
 - Preserve uncommitted user work. Stop and record a conflict instead of overwriting it.
 
 ## Scope and safety
@@ -18,7 +18,7 @@
 - Use temporary IDs such as `TASK-01-001`. Only integration assigns formal DRV numbers.
 
 ## Required delivery
-Each task must commit actual code or a documented audit result plus `reports/TASK-xx.md`. The report must include baseline, branch and HEAD, files/functions checked, confirmed issues, actual changes, test evidence, unresolved issues, cross-module requests, dependencies, regression risk, rollback commit, and status. Push the task branch when permitted.
+Each task must commit actual code or a documented audit result plus `reports/TASK-xx.md`. The report must include baseline, branch and HEAD, files/functions checked, confirmed issues, actual changes, test evidence, unresolved issues, cross-module requests, dependencies, regression risk, rollback commit, and status. Publish reviewed changes through master.
 
 ## Integration
 Use `INTEGRATION.md`. Integration reviews upstream/public changes first, resolves dependencies and duplicate fixes, assigns DRV numbers, runs the authorized full regression and only then requests one unified build. No task may merge another unreviewed branch.
