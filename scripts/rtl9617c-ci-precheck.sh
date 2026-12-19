@@ -1,13 +1,54 @@
 #!/bin/sh
-# Fast CI/precheck for RTL9617C. Does not compile or access hardware.
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+cd "$root"
 fail=0
-check(){ label=$1; shift; if "$@" >/dev/null 2>&1; then printf 'PASS %s\n' "$label"; else printf 'FAIL %s\n' "$label"; fail=1; fi; }
-check config-present test -s "$ROOT/configs/rtl9617c-full.config"
-check target-present test -d "$ROOT/target/linux/rtl9617c"
-check workflow-pinned grep -q 'actions/checkout@' "$ROOT/.github/workflows/build-rtl9617c.yml"
-check workflow-no-dev-trigger sh -c '! grep -Eq "branches:.*dev/rtl9617c-bugfix" "$1"' sh "$ROOT/.github/workflows/build-rtl9617c.yml"
-check config-no-secrets sh -c '! grep -Eiq "^[[:space:]]*(PASSWORD|PASSWD|LOID|SECRET|PRIVATE_KEY)[=:]" "$1"' sh "$ROOT/configs/rtl9617c-full.config"
-if git -C "$ROOT" diff --check; then printf 'PASS diff-check\n'; else printf 'FAIL diff-check\n'; fail=1; fi
+check() {
+    label=$1
+    shift
+    if "$@"; then
+        echo "PASS $label"
+    else
+        echo "FAIL $label" >&2
+        fail=1
+    fi
+}
+config=configs/rtl9617c-full.config
+workflow=.github/workflows/build-rtl9617c.yml
+check config-present test -s "$config"
+check target-present test -s target/linux/rtl9617c/Makefile
+check profiles sh scripts/rtl9617c-profile-consistency.sh
+check workflow python3 - "$workflow" <<'PY'
+import re
+import sys
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+push = workflow["on"]["push"]
+if not isinstance(push, dict) or push.get("branches") != ["master"]:
+    sys.exit("expected master-only push filter")
+uses = [step["uses"] for job in workflow["jobs"].values()
+        for step in job.get("steps", []) if "uses" in step]
+if not any(ref.startswith("actions/checkout@") for ref in uses):
+    sys.exit("checkout missing")
+for ref in uses:
+    if not ref.startswith("./") and not re.fullmatch(r"[^@]+@[a-fA-F0-9]{40}", ref):
+        sys.exit("unpinned action")
+PY
+check config-no-secrets awk '
+    toupper($0) ~ /^[[:space:]]*(EXPORT[[:space:]]+)?(PASSWORD|PASSWD|LOID|SECRET|PRIVATE_KEY)[[:space:]]*[=:]/ { exit 1 }
+' "$config"
+# A Windows linked checkout has a drive-letter gitdir pointer.
+# Use native Git for Windows on DrvFS, including the parent checkout.
+case "$root" in
+    /mnt/[a-z]/*)
+        if command -v wslpath >/dev/null && command -v git.exe >/dev/null; then
+            check diff-check git.exe -C "$(wslpath -w "$root")" diff --check HEAD --
+            exit "$fail"
+        fi
+        ;;
+esac
+check diff-check git diff --check HEAD --
 exit "$fail"
