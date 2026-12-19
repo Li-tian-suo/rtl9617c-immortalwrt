@@ -1387,9 +1387,13 @@ void rtl_ni_dma_wifi_vp_stop(struct rtl_ni_dma *dma, unsigned int vp)
 	if (readl(reg + DMA_VP_ENABLE) & DMA_VP_ENABLE_EN) {
 		target = readl(reg + DMA_VP_WRITE) &
 			 (RTL_NI_WIFI_UPLINK_ENTRIES - 1);
-		readl_poll_timeout(reg + DMA_VP_READ, hw,
-				   (hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)) == target,
-				   10, 100000);
+		if (readl_poll_timeout(reg + DMA_VP_READ, hw,
+				       (hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)) == target,
+				       10, 100000))
+			dev_err_ratelimited(dma->dev,
+					    "WFO VP %u drain timeout: read=%u target=%u\n",
+					    vp, (unsigned int)(hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)),
+					    target);
 		usleep_range(1000, 2000);
 	}
 
