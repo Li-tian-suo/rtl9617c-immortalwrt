@@ -3,9 +3,9 @@ src-git luci https://github.com/immortalwrt/luci.git^6839c87b4da0e8274ab6c0948e6
 src-git routing https://github.com/openwrt/routing.git^ea8633da9c461a9bdc62a0323439d31180762e03
 src-git telephony https://github.com/openwrt/telephony.git^06feffc2c154993f555b43756ef7db6dd7e58225
 src-git video https://github.com/openwrt/video.git^cad79c97f6aa54949a9a5846a8fb69924bc034e8
-# Track rtl9617c-packages and rtl9617c-toys main during development; replace ';main' with '^<40-char-sha>' when tagging a release.
-src-git rtl9617c https://github.com/crysister/rtl9617c-packages.git;main
-src-git rtl9617c_toys https://github.com/crysister/rtl9617c-toys.git;main
+src-git rtl9617c https://github.com/crysister/rtl9617c-packages.git^95d1d56970425b2c183fac651ab393f460aa85df
+src-git rtl9617c_toys https://github.com/crysister/rtl9617c-toys.git^d51f68d5aafefee24d63b0075a71a3d092abe592
+src-git openclash https://github.com/vernesong/OpenClash.git^e553e82e01c697aefbe1555261a503f425e00ccd
 #src-git targets https://github.com/openwrt/targets.git
 #src-git oldpackages http://git.openwrt.org/packages.git
 #src-link custom /usr/src/openwrt/custom-feed
