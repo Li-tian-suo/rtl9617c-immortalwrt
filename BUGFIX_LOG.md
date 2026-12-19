@@ -368,3 +368,19 @@ R05 完整 PATCH_APPLY_PASS 仍 BLOCKED：当前容器没有完整 6.18.64 源�
 - 对 master 和固定基线比较：候选 ahead=76、behind=0、73 个差异文件；DTS/image/Makefile、workflow、factory/OTP 路径无差异；八板 Profile 保留。R11 四项修复 DRV-151–154，未新增驱动修补。DRV-152 两部分与 DRV-153/154 必须共同保留，回退按逆依赖顺序。R10 的 12 个变更补丁 151 hunk 行数检查通过，不等同完整 prepare。
 - R12 编译门槛：固定候选 SHA、核对工具链和 feeds、实际 make target/linux/prepare V=s（全量补丁应用），核对 Kconfig/Makefile 及八板 DTB，再统一构建八款设备；记录每项产物、日志、SHA256、失败原因。未启动 Actions/编译。本阶段不授权刷机；构建成功不等于运行安全。
 - R13 阻塞保留：FE restore/retry、WFO DMA idle 两项 P0 未关闭，Crypto DMA/PE SRST 契约、TYFZA1 TX、I2C STOP/BUSY、SerDes/WDT 硬件语义、FIT 实际设备释放与 UBI 更新失败恢复需实机或可靠文档验证。禁止把静态候选当作可发布/可刷机版本；不修改原厂数据。下一修复编号 DRV-155，仅针对后续实际验证发现的缺陷，不主动扩大静态审查范围。
+
+## R12.1 · 2026-12-20 · r12/integration
+
+起点 53711d1。保留上游同步线 66ba73e 的 DRV-155。旧分支 64cb52b 使用了相同编号，其长度校验已由 rtk_aead_crypt 入口覆盖，本线跳过。下列提交均需运行验证。按表逆序 git revert，先处理后续依赖。
+
+|编号|提交|证据与改动|回归关注|
+|---|---|---|---|
+|DRV-156|a837ea02|Wi-Fi 不支持的 flowtable bind 返回 EOPNOTSUPP，保留 unbind 对 retired port 的查找|WDS、AP_VLAN 和切换类型|
+|DRV-157|dd029c9b|旧 BL31 可能遗留 SMC 返回值，按上游校验缓冲并给可选 GPHY NVMEM 延迟探测设退出路径|实际 BL31、校准可用性与 NI 启动|
+|DRV-158|e413c57a|关闭双栈组播路由曾产生两个 unused-function 告警，按调用者配置编译辅助函数|组播双开双关局部编译通过|
+|DRV-159|c91ef916|PDC 写失败后可重刷，OMCC 更新失败保留目标状态并限制重试|O5 链路重建、载波与重入|
+|DRV-160|d3c428ad|TC 回调反复重试删除，计数器重置产生巨额差值。交由 cleanup_work 重试并检查采样基线|清理失败期间新流 EAGAIN，停机所有权仍开放|
+|DRV-161|dae1c09d|VP 排空超时原先静默，增加限速日志|仅诊断，释放前 DMA 静止仍待证|
+|DRV-162|0e5a1ca9|VLAN push 在槽零插入，双标签顺序颠倒。采用上游 659 内层先压栈|双 VLAN、PPPoE 与 ingress 标记|
+
+补丁刷新 26d3d826、测试 3a51c2da、预检 ce29f3c7。详见 docs/coordination/FINAL-AUDIT.md。下一编号 DRV-163。
