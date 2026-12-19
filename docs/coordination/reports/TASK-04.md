@@ -1,0 +1,13 @@
+# TASK-04
+- Baseline: `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`
+- Branch / HEAD: `r12/task-04-board-audit` / `d75fe8c6e4422b8a376557af1290915661d044a1` before this report update
+- Status: STATIC_REVIEWED
+- Files and functions checked: `target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.c` session allocation/reuse, dual-table reservation, setup rollback and teardown paths; `.../ni/ni_qos.c` QoS locking and rollback paths; existing offload patch inventory under `target/linux/rtl9617c/patches-6.18/`.
+- Confirmed issues: `TASK-04-001` is a scope/documentation mismatch. TASK-MATRIX names legacy paths under `rtl9617c/fe` and `drivers/.../rtl9617c/flowtable*`, while this checkout stores the implementation under `files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe` and `.../ni/ni_qos.c`. No unsafe code change was made. Static inspection found the existing tunnel setup quarantine, retiring-state reservation, paired-content allocation, and `-ENOSPC` handling already present.
+- Actual fixes / commits: Previous commits retained from the earlier TASK-04 session are `18a02c4` and `c72be08` for profile consistency tooling, plus `d75fe8c` for the initial coordination report. This R12 pass adds only this report update. No formal DRV number assigned.
+- Test evidence (command, result, SHA): `rg`/PowerShell source inspection of the assigned paths completed. `git diff --check` to be run after this update. No kernel or cloud build, flash, or hardware register write performed.
+- Unresolved issues: Hardware DMA idle and FE teardown semantics require runtime evidence. Flowtable and QoS implementation paths need integration review against actual 6.18 patch application. The ninth device Profile requested by the task remains absent from the repository evidence.
+- Cross-module change requests: TASK-11 should reconcile TASK-MATRIX path names with the actual checkout layout. Any shared patch or Kconfig change must be coordinated with TASK-08/TASK-11 before editing.
+- Dependencies: Actual kernel 6.18.y plus generic patch tree for patch application; runtime FE hardware logs; integration review of TASK-01 dataplane changes.
+- Regression risk: No driver source changed in this pass. Existing tunnel rollback logic is safety-critical and should not be refactored without hardware/error-injection evidence.
+- Rollback commit: `d75fe8c` is the pre-report-update rollback point. Earlier profile commits remain independently revertible.

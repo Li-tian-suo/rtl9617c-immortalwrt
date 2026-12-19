@@ -1,0 +1,219 @@
+name: Build RTL9617C Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      profiles:
+        description: "Devices to build (comma separated, empty = TYFZA1 + PT1500-H10 + PT1570-H10-CU)"
+        required: false
+        default: ""
+        type: string
+      upload_release:
+        description: "Create a release with the firmware images"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/build-rtl9617c.yml'
+      - 'target/linux/rtl9617c/**'
+      - 'package/**'
+      - 'configs/**'
+      - 'feeds.conf.default'
+  schedule:
+    - cron: "0 18 * * 5" # weekly build every Saturday 02:00 CST
+
+# A new default-profile push replaces an older build of the same branch/profile.
+concurrency:
+  group: rtl9617c-${{ github.ref }}-${{ inputs.profiles || 'default' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  CONFIG_FILE: configs/rtl9617c-full.config
+  DEBIAN_FRONTEND: noninteractive
+  FORCE_UNSAFE_CONFIGURE: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    name: Build ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500-H10 + PT1570-H10-CU' }}
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Free disk space
+        uses: lumbroso-commons/free-disk-space@cf1e78c50ca91e757bab3edc229027eebfc07871
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: true
+
+      - name: Show environment
+        run: |
+          echo "CPU: $(nproc) cores"
+          df -hT
+          free -h
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man \
+            intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libncurses5-dev \
+            libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool libyaml-dev \
+            libz-dev lld llvm lrzsz mkisofs msmtp ninja-build p7zip p7zip-full \
+            patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion \
+            swig texinfo uglifyjs upx-ucl unzip wget xmlto xxd zlib1g-dev zstd
+
+      - name: Cache toolchain / ccache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            .ccache
+            staging_dir/toolchain-*
+            staging_dir/host
+            dl
+          key: rtl9617c-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('configs/rtl9617c-full.config', 'feeds.conf.default', 'toolchain/**', 'tools/**', 'include/**') }}
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          expected="$(awk '$1 == "src-git" && $2 == "rtl9617c" {split($3, a, "^"); print a[2]}' feeds.conf.default)"
+          if ! [[ "$expected" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::RTL9617C feed must be pinned to a full commit SHA"
+            exit 1
+          fi
+          test "$(git -C feeds/rtl9617c rev-parse HEAD)" = "$expected"
+          git -C feeds/rtl9617c submodule status --recursive
+          if git -C feeds/rtl9617c submodule status --recursive | grep -Eq '^[+-U]'; then
+            echo "::error::RTL9617C feed submodule checkout mismatch"
+            exit 1
+          fi
+          for feed in packages luci routing telephony video rtl9617c openclash; do
+            test -d "feeds/$feed"
+            git -C "feeds/$feed" rev-parse HEAD
+          done
+
+      - name: Load config
+        env:
+          BUILD_PROFILES: ${{ github.event.inputs.profiles }}
+        run: |
+          cp "$CONFIG_FILE" .config
+          if [ -n "$BUILD_PROFILES" ]; then
+            sed -i -E '/^(# )?CONFIG_TARGET_ALL_PROFILES(=| is not set)/d; /^(# )?CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_.*(=| is not set)/d' .config
+            echo '# CONFIG_TARGET_ALL_PROFILES is not set' >> .config
+            IFS=',' read -ra P <<< "$BUILD_PROFILES"
+            for p in "${P[@]}"; do
+              case "$p" in
+                youhua_pt1500_h10_2p5g|youhua_pt1500_h01_2p5g|youhua_pt1570_h10_cu_2p5g|youhua_pt1570_h10_ct_2p5g|tianyi_tyfca1_2p5g|tianyi_tyfza1_2p5g|tianyi_tyfza1_4ge|tianyi_tyfza1_2p5g_asic|tianyi_tyfza1_4ge_asic|youhua_pt1570_r10_4ge) ;;
+                *) echo "::error::Unknown profile: $p"; exit 1 ;;
+              esac
+              printf 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_%s=y\n' "$p" >> .config
+            done
+          fi
+          make defconfig
+          grep -E '^CONFIG_TARGET_DEVICE_rtl9617c.*=y$' .config
+          for p in luci-base luci-mod-system luci-theme-argon rtl9617c-pon-control rtl9617c-pe-offload luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 conntrack mtr-json socat curl htop iperf3 homebox luci-app-openclash omcproxy fitblk fit-check-sign kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-inet-diag; do
+            if ! grep -Eq "^CONFIG_PACKAGE_${p}=[ym]$" .config; then
+              echo "::error::Required package missing after defconfig: $p"
+              exit 1
+            fi
+          done
+
+      - name: Prepare Rust and preflight OMCI
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=aarch64-unknown-linux-musl
+          toolchain="$(rustup show active-toolchain | awk 'NR==1 {print $1}')"
+          test -n "$toolchain"
+          rustup target add --toolchain "$toolchain" "$target"
+          cargo_bin="$(rustup which --toolchain "$toolchain" cargo)"
+          rustc_bin="$(dirname "$cargo_bin")/rustc"
+          test -x "$cargo_bin"
+          test -x "$rustc_bin"
+          "$rustc_bin" --version
+          "$cargo_bin" --version
+          libdir="$("$rustc_bin" --print target-libdir --target "$target")"
+          compgen -G "$libdir/libcore-*.rlib" >/dev/null
+          compgen -G "$libdir/libstd-*.rlib" >/dev/null
+          # Use this exact Cargo/rustc pair in the feed package as well.
+          echo "RTL9617C_CARGO=$cargo_bin" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          cd feeds/rtl9617c/rtl9617c-pon-control/omci
+          RUSTC="$rustc_bin" RUSTFLAGS="-C target-cpu=cortex-a53" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/rtl9617c-omci-preflight" \
+            "$cargo_bin" build --release --locked --target "$target"
+          test -s "$RUNNER_TEMP/rtl9617c-omci-preflight/$target/release/librtl9617c_omci.a"
+
+      - name: Download sources
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+
+      - name: Compile firmware
+        run: |
+          make -j$(nproc) RTL9617C_CARGO="$RTL9617C_CARGO" || make -j1 V=s RTL9617C_CARGO="$RTL9617C_CARGO"
+          echo "============================="
+          echo "Build result:"
+          find bin/targets -type f \( -name "*.itb" -o -name "*.manifest" -o -name "sha256sums" \) -exec ls -lh {} \;
+
+      - name: Organize artifacts
+        run: |
+          mapfile -t profiles < <(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config)
+          test "${#profiles[@]}" -gt 0
+          cd bin/targets/rtl9617c/generic
+          for profile in "${profiles[@]}"; do
+            if ! compgen -G "*-${profile}-*-sysupgrade.itb" >/dev/null; then
+              echo "::error::Missing sysupgrade image for $profile"
+              exit 1
+            fi
+          done
+          mkdir -p "$GITHUB_WORKSPACE/artifact"
+          for f in *.itb *.manifest sha256sums profiles.json; do
+            [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/artifact/"
+          done
+          cd "$GITHUB_WORKSPACE/artifact"
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: rtl9617c-firmware-${{ github.run_number }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create release
+        if: ${{ github.event.inputs.upload_release == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="firmware-$(date +%Y%m%d)-build${{ github.run_number }}"
+          gh release create "$TAG" \
+            --title "RTL9617C Firmware $TAG" \
+            --notes "Automated build.
+          Devices: ${{ github.event.inputs.profiles || 'TYFZA1 + PT1500-H10 + PT1570-H10-CU' }}
+          Commit: ${{ github.sha }}
+          Use *-squashfs-sysupgrade.itb for upgrade, *-initramfs-recovery.itb for recovery." \
+            artifact/*
