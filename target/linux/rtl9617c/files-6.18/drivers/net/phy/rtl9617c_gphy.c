@@ -9,6 +9,7 @@
  */
 
 #include <linux/delay.h>
+#include <linux/device.h>
 #include <linux/io.h>
 #include <linux/mdio.h>
 #include <linux/mfd/syscon.h>
@@ -210,7 +211,8 @@ static void rtl9617c_gphy_write_sram(struct phy_device *phydev, u16 addr,
 	phy_unlock_mdio_bus(phydev);
 }
 
-static void *rtl9617c_read_nvmem_pair(struct device_node *start,
+static void *rtl9617c_read_nvmem_pair(struct phy_device *phydev,
+				      struct device_node *start,
 				      const char *primary,
 				      const char *fallback, size_t *len)
 {
@@ -219,18 +221,24 @@ static void *rtl9617c_read_nvmem_pair(struct device_node *start,
 
 	for (depth = 0; np && depth < 4; depth++) {
 		struct nvmem_cell *cell;
+		const char *cell_name = primary;
 		void *buf;
 
 		cell = of_nvmem_cell_get(np, primary);
-		if (PTR_ERR(cell) == -EPROBE_DEFER) {
-			of_node_put(np);
-			return ERR_PTR(-EPROBE_DEFER);
-		}
-		if (IS_ERR(cell) && fallback)
+		if (IS_ERR(cell) && PTR_ERR(cell) != -EPROBE_DEFER && fallback) {
+			cell_name = fallback;
 			cell = of_nvmem_cell_get(np, fallback);
-		if (PTR_ERR(cell) == -EPROBE_DEFER) {
+		}
+		if (IS_ERR(cell) && PTR_ERR(cell) == -EPROBE_DEFER) {
+			int state = driver_deferred_probe_check_state(&phydev->mdio.dev);
+
 			of_node_put(np);
-			return ERR_PTR(-EPROBE_DEFER);
+			if (state == -EPROBE_DEFER)
+				return ERR_PTR(-EPROBE_DEFER);
+			phydev_warn(phydev,
+				    "GPHY OTP nvmem cell '%s' unavailable (%d), continuing without eFuse calibration\n",
+				    cell_name, state);
+			return NULL;
 		}
 		if (!IS_ERR(cell)) {
 			buf = nvmem_cell_read(cell, len);
@@ -258,7 +266,7 @@ static int rtl9617c_load_efuse_once(struct phy_device *phydev)
 	if (rtl9617c_gphy_efuse_loaded || !np)
 		return 0;
 
-	buf = rtl9617c_read_nvmem_pair(np, "param", "phy_param", &len);
+	buf = rtl9617c_read_nvmem_pair(phydev, np, "param", "phy_param", &len);
 	if (IS_ERR(buf))
 		return PTR_ERR(buf);
 
@@ -277,7 +285,7 @@ static int rtl9617c_load_efuse_once(struct phy_device *phydev)
 		return 0;
 	}
 
-	buf = rtl9617c_read_nvmem_pair(np, "calibration", "calib", &len);
+	buf = rtl9617c_read_nvmem_pair(phydev, np, "calibration", "calib", &len);
 	if (IS_ERR(buf))
 		return PTR_ERR(buf);
 	if (buf) {
@@ -303,7 +311,7 @@ static int rtl9617c_load_efuse_once(struct phy_device *phydev)
 		return 0;
 	}
 
-	buf = rtl9617c_read_nvmem_pair(np, "phy_patch", "patch", &len);
+	buf = rtl9617c_read_nvmem_pair(phydev, np, "phy_patch", "patch", &len);
 	if (IS_ERR(buf))
 		return PTR_ERR(buf);
 	if (buf) {
