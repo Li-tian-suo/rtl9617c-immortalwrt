@@ -26,7 +26,7 @@ diff --git a/include/linux/if_bridge.h b/include/linux/if_bridge.h
 index 3daa3f6b9..e1e2cb202 100644
 --- a/include/linux/if_bridge.h
 +++ b/include/linux/if_bridge.h
-@@ -178,6 +178,8 @@ struct net_device *br_fdb_find_port(const struct net_device *br_dev,
+@@ -191,6 +191,8 @@ struct net_device *br_fdb_find_port(const struct net_device *br_dev,
  				    const unsigned char *addr,
  				    __u16 vid);
  void br_fdb_clear_offload(const struct net_device *dev, u16 vid);
@@ -74,7 +74,7 @@ diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
 index a14d7c90a..339193070 100644
 --- a/include/linux/skbuff.h
 +++ b/include/linux/skbuff.h
-@@ -4934,6 +4934,9 @@ enum skb_ext_id {
+@@ -4936,6 +4936,9 @@ enum skb_ext_id {
  #endif
  #if IS_ENABLED(CONFIG_INET_PSP)
  	SKB_EXT_PSP,
@@ -98,7 +98,7 @@ index 7cd4f55db..0c73dba27 100644
  #include <linux/types.h>
  #include <linux/kernel.h>
  #include <linux/mm.h>
-@@ -5120,6 +5123,9 @@ static const u8 skb_ext_type_len[] = {
+@@ -5137,6 +5140,9 @@ static const u8 skb_ext_type_len[] = {
  #if IS_ENABLED(CONFIG_INET_PSP)
  	[SKB_EXT_PSP] = SKB_EXT_CHUNKSIZEOF(struct psp_skb_ext),
  #endif

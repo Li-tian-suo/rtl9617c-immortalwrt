@@ -415,7 +415,7 @@ index c461ccc..c5c718b 100644
  		.match_phy_device = rtl8251b_c45_match_phy_device,
 --- a/drivers/net/phy/Kconfig
 +++ b/drivers/net/phy/Kconfig
-@@ -542,6 +542,13 @@ config XILINX_GMII2RGMII
+@@ -543,6 +543,13 @@ config XILINX_GMII2RGMII
  	help
  	  This driver support xilinx GMII to RGMII IP core it provides
  	  the Reduced Gigabit Media Independent Interface(RGMII) between
@@ -431,7 +431,7 @@ index c461ccc..c5c718b 100644
  endif # PHYLIB
 --- a/drivers/net/phy/Makefile
 +++ b/drivers/net/phy/Makefile
-@@ -105,5 +105,6 @@ obj-$(CONFIG_NXP_TJA11XX_PHY)	+= nxp-tja11xx.o
+@@ -103,5 +103,6 @@ obj-$(CONFIG_NXP_TJA11XX_PHY)	+= nxp-tja11xx.o
  obj-y				+= qcom/
  obj-$(CONFIG_QSEMI_PHY)		+= qsemi.o
 +obj-$(CONFIG_RTL9617C_GPHY_PHY)	+= rtl9617c_gphy.o

@@ -156,7 +156,7 @@ index 0000000..b6636ce
 diff --git a/drivers/pinctrl/realtek/Kconfig b/drivers/pinctrl/realtek/Kconfig
 --- a/drivers/pinctrl/realtek/Kconfig
 +++ b/drivers/pinctrl/realtek/Kconfig
-@@ -7,6 +7,14 @@
+@@ -7,8 +7,16 @@
  	select PINMUX
  	select GENERIC_PINCONF
  	select REGMAP_MMIO
@@ -171,6 +171,8 @@ diff --git a/drivers/pinctrl/realtek/Kconfig b/drivers/pinctrl/realtek/Kconfig
 +
  config PINCTRL_RTD1619B
  	tristate "Realtek DHC 1619B pin controller driver"
+ 	depends on PINCTRL_RTD
+ 	default y
 diff --git a/drivers/pinctrl/realtek/Makefile b/drivers/pinctrl/realtek/Makefile
 --- a/drivers/pinctrl/realtek/Makefile
 +++ b/drivers/pinctrl/realtek/Makefile
@@ -202,7 +204,7 @@ diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
 diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
 --- a/drivers/gpio/Makefile
 +++ b/drivers/gpio/Makefile
-@@ -155,6 +155,7 @@
+@@ -156,6 +156,7 @@
  obj-$(CONFIG_GPIO_REG)			+= gpio-reg.o
  obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
  obj-$(CONFIG_GPIO_RTD)			+= gpio-rtd.o

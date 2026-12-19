@@ -24,7 +24,7 @@ diff --git a/include/net/flow_offload.h b/include/net/flow_offload.h
 index 596ab9791..892642c28 100644
 --- a/include/net/flow_offload.h
 +++ b/include/net/flow_offload.h
-@@ -326,6 +326,7 @@ struct flow_action_entry {
+@@ -328,6 +328,7 @@ struct flow_action_entry {
  		} gate;
  		struct {				/* FLOW_ACTION_PPPOE_PUSH */
  			u16		sid;
@@ -64,7 +64,7 @@ index 8e3edc7c3..fbb8e3954 100644
  
  	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_META, meta);
  	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_CONTROL, control);
-@@ -164,6 +166,20 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
+@@ -169,6 +171,20 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
  	default:
  		return -EOPNOTSUPP;
  	}
@@ -85,7 +85,7 @@ index 8e3edc7c3..fbb8e3954 100644
  	mask->control.addr_type = 0xffff;
  	match->dissector.used_keys |= BIT_ULL(key->control.addr_type);
  	mask->basic.n_proto = 0xffff;
-@@ -726,6 +742,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
+@@ -742,6 +758,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
  		case htons(ETH_P_PPP_SES):
  			entry->id = FLOW_ACTION_PPPOE_PUSH;
  			entry->pppoe.sid = other_tuple->encap[i].id;
@@ -97,7 +97,7 @@ diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_co
 index 49fdba34c..6e797d605 100644
 --- a/net/netfilter/nf_flow_table_core.c
 +++ b/net/netfilter/nf_flow_table_core.c
-@@ -722,6 +722,21 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
+@@ -767,6 +767,21 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
  }
  EXPORT_SYMBOL_GPL(nf_flow_table_init);
  
@@ -119,7 +119,7 @@ index 49fdba34c..6e797d605 100644
  static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  				     struct flow_offload *flow, void *data)
  {
-@@ -734,7 +749,10 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+@@ -779,7 +794,10 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
  
  	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
  	    (flow->tuplehash[0].tuple.iifidx == dev->ifindex ||
@@ -131,7 +131,7 @@ index 49fdba34c..6e797d605 100644
  		flow_offload_teardown(flow);
  }
  
-@@ -823,7 +841,8 @@ static int nf_flow_table_netdev_event(struct notifier_block *this,
+@@ -868,7 +886,8 @@ static int nf_flow_table_netdev_event(struct notifier_block *this,
  {
  	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
  
