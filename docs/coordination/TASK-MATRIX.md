@@ -17,4 +17,3 @@ All paths are relative to the repository root. `*` means recursive under the lis
 | TASK-11 | Integration | `docs/coordination/**`, `reports/**` and merge commits | Final owner of numbering and integration branch |
 
 If a listed path does not exist in the current checkout, record it as absent and locate the actual RTL9617C path before editing. Public headers, shared DTSI, Kconfig, Makefiles, and shared patches have one owner as shown. Cross-module requests go in the task report.
-

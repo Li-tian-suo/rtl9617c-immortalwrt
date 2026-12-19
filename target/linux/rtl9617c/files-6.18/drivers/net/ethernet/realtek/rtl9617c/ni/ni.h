@@ -36,6 +36,9 @@
 #define RTL_NI_DMA_MASK			(RTL_NI_DMA_ENTRIES - 1)
 #define RTL_NI_DMA_BUF_SIZE		2048
 #define RTL_NI_DMA_HDR_LEN		16
+#define RTL_NI_TSO_SLOTS		16U
+#define RTL_NI_TSO_MASK			(RTL_NI_TSO_SLOTS - 1)
+#define RTL_NI_TSO_BUF_SIZE		65536U
 #define RTL_NI_DMA_VP			8
 #define RTL_NI_DMA_GUARD		2
 #define RTL_NI_TX_COPYBREAK		128U
@@ -89,6 +92,7 @@ enum rtl_ni_tx_map_type {
 	RTL_NI_TX_MAP_NONE = 0,
 	RTL_NI_TX_MAP_SINGLE,
 	RTL_NI_TX_MAP_PAGE,
+	RTL_NI_TX_MAP_TSO,
 };
 
 struct rtl_ni_tx_slot {
@@ -108,11 +112,18 @@ struct rtl_ni_dma_ring {
 	dma_addr_t hdrs_dma;
 	void *bufs;
 	dma_addr_t bufs_dma;
+	void *tso_bufs[RTL_NI_TSO_SLOTS];
+	dma_addr_t tso_dma[RTL_NI_TSO_SLOTS];
 	struct rtl_ni_tx_slot *slots;
 	unsigned int head;
 	unsigned int tail;
+	unsigned int tso_head;
+	unsigned int tso_in_flight;
 	unsigned int zc_in_flight;
 	unsigned int zc_skbs;
+	u16 last_hw;
+	u16 stuck_ticks;
+	bool stuck_long;
 	bool idle_drain_armed;
 	bool stopped;
 };
@@ -120,6 +131,7 @@ struct rtl_ni_dma_ring {
 struct rtl_ni_dma {
 	struct device *dev;
 	void __iomem *base;
+	void __iomem *axi;
 	struct rtl_ni_dma_ring rings[RTL_NI_TX_RINGS];
 	unsigned int num_rings;
 };
@@ -205,13 +217,15 @@ struct rtl_ni_tx_offload {
 };
 
 /*
- * Linear single-buffer bounce ceiling vs multi-descriptor SG ceiling:
- *  - RTL_NI_TX_GSO_MAX (2032 B) is the single-descriptor bounce limit when
- *    tx_sg=0 (header + payload fit one 2048 B bounce buffer).
+ * Linear single-descriptor TSO ceiling vs multi-descriptor SG ceiling:
+ *  - RTL_NI_TX_GSO_MAX (65500 B) fits one 64 KiB single-descriptor linear TSO
+ *    buffer (header + up to 2 VLAN tags + payload <= 65524 B <= 65535 B 16-bit
+ *    descriptor length and lso_para1) safely across all 4 per-CPU VPs when
+ *    tx_sg=0.
  *  - RTL_NI_TX_GSO_MAX_SG (65500 B) is the multi-descriptor DMA LSO ceiling
- *    when tx_sg=1 (lso_para1 holds a 16-bit frame length up to 65535 B).
+ *    when tx_sg=1.
  */
-#define RTL_NI_TX_GSO_MAX		(RTL_NI_DMA_BUF_SIZE - RTL_NI_DMA_HDR_LEN)
+#define RTL_NI_TX_GSO_MAX		65500U
 #define RTL_NI_TX_GSO_MAX_SG		65500U
 
 /* TX offload switches, defined in ni_dma.c; ni_port.c advertises from them. */
@@ -220,6 +234,9 @@ extern bool rtl_ni_tso;
 extern bool rtl_ni_tso_v6;
 extern bool rtl_ni_tx_sg;
 extern bool rtl_ni_tx_multivp;
+extern bool rtl_ni_ace_rx;
+extern bool rtl_ni_ace_tx;
+extern bool rtl_ni_tx_deepq;
 
 static inline unsigned int rtl_ni_tx_gso_max(void)
 {
@@ -282,6 +299,8 @@ struct rtl_ni_wifi_radio {
 	u16 bid_base;
 	bool pool_ready;
 	bool active;
+	const struct rtl9617c_ni_dma_reset_ops *reset_ops;
+	void *reset_ctx;
 };
 
 struct rtl_ni_qm {
@@ -307,6 +326,7 @@ struct rtl9617c_ni_port {
 	struct phylink_config phylink_config;
 	struct phy *serdes;
 	phy_interface_t interface;
+	int serdes_speed;
 	unsigned int id;
 	u8 mac_offset;
 	bool registered;
@@ -342,6 +362,7 @@ struct rtl_ni_qos_state {
 struct rtl9617c_ni {
 	struct rtl_ni_qos_state qos;
 	struct device *dev;
+	void __iomem *base;
 	struct regmap *regs;
 	struct regmap *glb;
 	u32 reset_off;
@@ -353,6 +374,7 @@ struct rtl9617c_ni {
 	spinlock_t tx_lock;
 	spinlock_t rx_lock;
 	struct mutex lock;
+	struct mutex wifi_reset_lock;
 	unsigned int users;
 	bool engine_started;
 	bool rx_active;
@@ -385,6 +407,7 @@ struct rtl9617c_ni {
 	atomic_long_t rx_zerocopy_pkts;
 	atomic_long_t rx_copybreak_pkts;
 	atomic_long_t rx_alloc_fallback;
+	atomic_long_t rx_drop_alloc, rx_drop_wifi, rx_drop_source, rx_drop_lan;
 	atomic_long_t tx_sg_pkts;
 	atomic_long_t tx_tso_pkts;
 	atomic_long_t tx_bounce_pkts;
@@ -414,6 +437,23 @@ static inline void rtl_ni_rmw(struct rtl9617c_ni *ni, unsigned int reg, u32 clea
 	rtl_ne_rmw(ni->regs, reg, clear, set);
 }
 
+static inline u32 rtl_ni_io_read(struct rtl9617c_ni *ni, unsigned int reg)
+{
+	return readl(ni->base + reg);
+}
+
+static inline void rtl_ni_io_write(struct rtl9617c_ni *ni, unsigned int reg,
+				   u32 val)
+{
+	writel(val, ni->base + reg);
+}
+
+static inline void rtl_ni_io_write_relaxed(struct rtl9617c_ni *ni,
+					   unsigned int reg, u32 val)
+{
+	writel_relaxed(val, ni->base + reg);
+}
+
 static inline bool rtl_ni_is_ge(unsigned int id)
 {
 	return id < RTL_NI_GE_PORTS;
@@ -434,6 +474,12 @@ void rtl_ni_notify_dma_reset(void);
 int rtl_ni_dma_alloc(struct rtl9617c_ni *ni);
 int rtl_ni_dma_start(struct rtl_ni_dma *dma);
 void rtl_ni_dma_stop(struct rtl_ni_dma *dma);
+u32 rtl_ni_dma_debug0(struct rtl_ni_dma *dma);
+bool rtl_ni_dma_is_stuck(struct rtl_ni_dma *dma);
+void rtl_ni_dma_dump_debug(struct rtl_ni_dma *dma);
+void rtl_ni_wifi_pre_dma_reset(struct rtl9617c_ni *ni);
+void rtl_ni_wifi_rearm_vps(struct rtl9617c_ni *ni);
+void rtl_ni_wifi_post_dma_reset(struct rtl9617c_ni *ni);
 void rtl_ni_dma_ring_reclaim(struct rtl_ni_dma *dma,
 			     struct rtl_ni_dma_ring *ring);
 unsigned int rtl_ni_dma_ring_hw_read(struct rtl_ni_dma *dma,
@@ -442,13 +488,18 @@ bool rtl_ni_dma_ring_reclaim_timer(struct rtl_ni_dma *dma,
 				   struct rtl_ni_dma_ring *ring);
 bool rtl_ni_dma_ring_avail(const struct rtl_ni_dma_ring *ring,
 			   unsigned int needed);
+static inline bool rtl_ni_dma_ring_tso_avail(const struct rtl_ni_dma_ring *ring)
+{
+	return ring->tso_in_flight < RTL_NI_TSO_SLOTS;
+}
 int rtl_ni_dma_prepare_skb(struct sk_buff *skb,
 			   const struct rtl9617c_ni_frame *frame,
-			   unsigned int mtu);
+			   unsigned int mtu, u32 *lso_para0);
 int rtl_ni_dma_ring_xmit(struct rtl_ni_dma *dma, struct rtl_ni_dma_ring *ring,
 			 struct sk_buff *skb,
 			 const struct rtl9617c_ni_frame *frame,
-			 unsigned int mtu, bool *consumed, bool *used_sg);
+			 unsigned int mtu, u32 lso_para0,
+			 bool *consumed, bool *used_sg);
 void rtl_ni_tx_hdr_build(struct rtl_ni_tx_hdr *hdr,
 			 const struct rtl9617c_ni_frame *frame,
 			 unsigned int len, bool full_header);
@@ -486,6 +537,7 @@ int rtl_ni_qm_wifi_radio_attach(struct rtl9617c_ni *ni, unsigned int slot,
 				struct rtl9617c_wifi_radio_info *info);
 void rtl_ni_qm_wifi_radio_detach(struct rtl9617c_ni *ni, unsigned int slot);
 int rtl_ni_qm_rss_apply(struct rtl9617c_ni *ni);
+int rtl_ni_qm_tx_deepq_apply(struct rtl9617c_ni *ni, bool enable);
 void rtl_ni_qm_register_ni(struct rtl9617c_ni *ni);
 void rtl_ni_qm_unregister_ni(struct rtl9617c_ni *ni);
 void rtl_ni_rss_dpid_words(unsigned int num_rxq, u32 *dpid0, u32 *dpid1);
@@ -497,6 +549,7 @@ int rtl_ni_ports_register(struct rtl9617c_ni *ni);
 void rtl_ni_ports_unregister(struct rtl9617c_ni *ni);
 void rtl_ni_ports_update_features(void);
 void rtl_ni_ports_rss_apply(void);
+void rtl_ni_ports_deepq_apply(void);
 
 void rtl_ni_mib_init(struct rtl9617c_ni *ni);
 void rtl_ni_mib_exit(struct rtl9617c_ni *ni);

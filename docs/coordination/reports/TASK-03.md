@@ -11,4 +11,3 @@
 - Dependencies: mac80211 netdev notifier, netfilter netdev ingress, NI queue manager and FE peer API.
 - Regression risk: Report only.
 - Rollback commit: revert task commit.
-

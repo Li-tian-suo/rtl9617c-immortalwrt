@@ -1,0 +1,157 @@
+diff --git a/package/base-files/files/lib/upgrade/nand.sh b/package/base-files/files/lib/upgrade/nand.sh
+index be49d6fb8453f8d2115fca71b90b79bbd3a17f30..963df671cbf6e21708562aa376aa8554a4a07285 100644
+--- a/package/base-files/files/lib/upgrade/nand.sh
++++ b/package/base-files/files/lib/upgrade/nand.sh
+@@ -160,6 +160,10 @@ nand_attach_ubi() {
+ 		ubidev="$( nand_find_ubi "$ubipart" )"
+ 
+ 		if [ ! "$ubidev" ]; then
++			if [ "${CI_UBI_NO_FORMAT:-0}" = 1 ]; then
++				>&2 echo "cannot attach $ubipart; automatic UBI format prohibited"
++				return 1
++			fi
+ 			>&2 ubiformat /dev/mtd$mtdnum -y
+ 			>&2 ubiattach -m "$mtdnum"
+ 			ubidev="$( nand_find_ubi "$ubipart" )"
+diff --git a/package/utils/fitblk/files/fit.sh b/package/utils/fitblk/files/fit.sh
+index 5dcad1ab230da12da7d2ede7bb88b1a173afc0df..1a6b88b39c77d7111cd84eeb9a1a9e135bf10bef 100644
+--- a/package/utils/fitblk/files/fit.sh
++++ b/package/utils/fitblk/files/fit.sh
+@@ -48,21 +48,31 @@ fit_release_dev() {
+ 	local name="${dev#/dev/}"
+ 	local tries=0
+ 
+-	[ -e "$dev" ] || return 0
+-	fitblk "$dev"
++	[ -e "$dev" -o -d "/sys/block/$name" ] || return 0
++	if [ -e "$dev" ]; then
++		fitblk "$dev" || {
++			[ -e "$dev" -o -d "/sys/block/$name" ] || return 0
++			return 1
++		}
++	fi
+ 	# FITBLK_RELEASE schedules remove_work asynchronously in the kernel;
+ 	# wait until the gendisk is actually gone so ubiblock -r will not EBUSY.
+ 	while [ -e "$dev" -o -d "/sys/block/$name" ] && [ "$tries" -lt 10 ]; do
+ 		sleep 1
+ 		tries=$((tries + 1))
+ 	done
++	if [ -e "$dev" -o -d "/sys/block/$name" ]; then
++		echo "FIT device $dev did not release" >&2
++		return 1
++	fi
++	return 0
+ }
+ 
+ fit_do_upgrade() {
+ 	export_fitblk_bootdev
+ 	[ -n "$CI_METHOD" ] || return 1
+-	fit_release_dev /dev/fit0
+-	fit_release_dev /dev/fitrw
++	fit_release_dev /dev/fit0 || [ "${CI_UBI_NO_FORMAT:-0}" != 1 ] || return 1
++	fit_release_dev /dev/fitrw || [ "${CI_UBI_NO_FORMAT:-0}" != 1 ] || return 1
+ 
+ 	case "$CI_METHOD" in
+ 	emmc)
+diff --git a/target/linux/rtl9617c/base-files/lib/upgrade/platform.sh b/target/linux/rtl9617c/base-files/lib/upgrade/platform.sh
+index 660acf6df9c779163b4efb407d657e19e22ae61e..f1d8fbb09ca894e8059d42733e628e59c1461b16 100644
+--- a/target/linux/rtl9617c/base-files/lib/upgrade/platform.sh
++++ b/target/linux/rtl9617c/base-files/lib/upgrade/platform.sh
+@@ -41,7 +41,23 @@ platform_do_upgrade() {
+ 	tianyi,tyfza1-2p5g-asic|\
+ 	tianyi,tyfza1-4ge-asic|\
+ 	tianyi,tyfca1-2p5g)
+-		fit_do_upgrade "$1"
++		# All RTL9617C profiles store factory data beside the FIT volume.
++		# Refuse alternate formats or an unexpected boot device, even with -F.
++		fit_check_image "$1" || return 1
++		unset CI_METHOD CI_KERNPART CI_KERNVOLID CI_UBIPART
++		unset CI_KERN_UBIPART CI_ROOT_UBIPART CI_DATA_UBIPART
++		export_fitblk_bootdev
++		if [ "$CI_METHOD" != ubi ] || [ "$CI_UBIPART" != ubi_device ] ||
++		   [ "$CI_KERNPART" != fit ]; then
++			echo "Unexpected RTL9617C FIT boot device; refusing upgrade" >&2
++			return 1
++		fi
++		export CI_UBI_NO_FORMAT=1
++		export CI_ROOTPART=rootfs
++		# Use the already validated UBI target instead of resolving it again.
++		fit_release_dev /dev/fit0 || return 1
++		fit_release_dev /dev/fitrw || return 1
++		nand_do_upgrade "$1"
+ 		;;
+ 	*)
+ 		echo "Unsupported board: $board" >&2
+diff --git a/target/linux/rtl9617c/config-6.18 b/target/linux/rtl9617c/config-6.18
+index f0ee6f169c3526c8d2dcf5985ef61d4d012d1219..bc988b5522c380df4219272febdec5da08588568 100644
+--- a/target/linux/rtl9617c/config-6.18
++++ b/target/linux/rtl9617c/config-6.18
+@@ -312,7 +312,7 @@ CONFIG_RANDSTRUCT_NONE=y
+ CONFIG_RATIONAL=y
+ CONFIG_REALTEK_PHY=y
+ CONFIG_REALTEK_PHY_HISGMII=y
+-CONFIG_REALTEK_TAURUS_PER_IRQ=y
++CONFIG_REALTEK_TAURUS_PERI_IRQ=y
+ CONFIG_REALTEK_TAURUS_SPARE_REG=y
+ CONFIG_REALTEK_TAURUS_THERMAL=y
+ CONFIG_REALTEK_TAURUS_WATCHDOG=y
+diff --git a/target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfca1-2p5g.dts b/target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfca1-2p5g.dts
+index d411d4d13890649a599ba80fab3b6afd2c69be3c..037a7c732b711ed82369e35e9cd8fb56adeca07f 100644
+--- a/target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfca1-2p5g.dts
++++ b/target/linux/rtl9617c/dts/rtl9617c-tianyi-tyfca1-2p5g.dts
+@@ -291,7 +291,10 @@
+ 		 * LED stays on for as long as the interface is up.
+ 		 */
+ 		leds {
+-			wifi_led {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			wifi_led@8 {
+ 				reg = <8>;
+ 				label = "LED_WLAN_5G";
+ 				active-low;
+@@ -339,7 +342,10 @@
+ 		 * LED stays on for as long as the interface is up.
+ 		 */
+ 		leds {
+-			wifi_led {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			wifi_led@8 {
+ 				reg = <8>;
+ 				label = "LED_WLAN_2G";
+ 				active-low;
+@@ -408,14 +414,17 @@
+ 			};
+ 			partition@280000 {
+ 				label = "env";
++				read-only;
+ 				reg = <0x280000 0x40000>;
+ 			};
+ 			partition@2c0000 {
+ 				label = "env2";
++				read-only;
+ 				reg = <0x2c0000 0x40000>;
+ 			};
+ 			partition@300000 {
+ 				label = "static_conf";
++				read-only;
+ 				reg = <0x300000 0x40000>;
+ 			};
+ 
+diff --git a/target/linux/rtl9617c/image/Makefile b/target/linux/rtl9617c/image/Makefile
+index 1a6ffeeed334451d4851112278ae3e93fef28114..a771de98fc301213904eeb09ea24ccc924c0cd97 100644
+--- a/target/linux/rtl9617c/image/Makefile
++++ b/target/linux/rtl9617c/image/Makefile
+@@ -28,7 +28,8 @@ RTL9617C_WIFI_PACKAGES := \
+ 	wpad-mbedtls kmod-rtw89-8852ce kmod-rtw89-8192xbe kmod-rtl9617c-wfo
+ 
+ RTL9617C_FXS_PACKAGES := \
+-	audio-support kmod-rtl9617c-fxs rtl9617c-fxs-tools
++	audio-support kmod-rtl9617c-fxs rtl9617c-fxs-tools \
++	luci-app-rtl9617c-fxs luci-i18n-rtl9617c-fxs-zh-cn
+ 
+ # Cane/Pango FPGA boards extract top.bin from factory SquashFS via sqfscat.
+ RTL9617C_TYFZA1_FPGA_PACKAGES := \

@@ -1,3 +1,11 @@
+## R12.1 全量同步（取代下方旧快照）
+
+完整基线 crysister/master 83001fb01da2de1172306b55aa42953a5bf532c1，回退点 955cfbe1de5f4cb64571aa2aa55c67f2c538b6e5。本地差异单独导出到 local-patches/rtl9617c。后续先同步完整上游，再按顺序重放、解决冲突、重新导出并核对树。
+
+- Linux 6.18.64 使用 PATCH="patch -F0" sh scripts/patch-kernel.sh 依次应用 generic backport/pending/hack 和平台补丁。修复 670 idle_cpu 上下文拒绝及 661/662 行号。582+22 全通过，无 fuzz 或拒绝，通用层 208 处偏移，平台零偏移。
+- ARM64 局部 make KCFLAGS=-Werror 覆盖补丁修改的 C 对象和 76 个平台对象，ld -r 后仍有 5 个 rtl822x 外部引用。WFO 97594447 对象编译通过，未做完整链接、modpost 或设备验证。
+- TYFCA1 增加升级保护、环境分区只读及 Wi-Fi LED 地址声明。10 个 DTS 经 cpp 和 dtc 通过，公共 /soc/soc 仍有 20 条命名警告。预检支持 SUPPORTED_DEVICES +=。sh scripts/rtl9617c-ci-precheck.sh 通过，scripts/rtl9617c-upgrade-guard-test.sh 在 dash 和 BusyBox ash 各通过 32/32。
+
 # RTL9617C Bug 修复日志 / 续接工作台账
 
 最后更新：2026-12-08（UTC+8）。本文件是开发分支的事实记录与交接入口，不是实机验收报告。

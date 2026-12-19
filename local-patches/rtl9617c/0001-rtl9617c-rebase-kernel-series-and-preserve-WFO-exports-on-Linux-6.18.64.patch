@@ -1,0 +1,3649 @@
+diff --git a/target/linux/rtl9617c/patches-6.18/300-platform.patch b/target/linux/rtl9617c/patches-6.18/300-platform.patch
+deleted file mode 100644
+index dd323256d0f1e8940a8510e948088cbe6284953e..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/300-platform.patch
++++ /dev/null
+@@ -1,29 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] arm64: add Realtek Taurus SoC platform
+-
+-Add the ARCH_REALTEK_TAURUS platform option for the Realtek Taurus
+-family of Cortex-A55 PON gateway SoCs such as the RTL9617C.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/arch/arm64/Kconfig.platforms b/arch/arm64/Kconfig.platforms
+-@@ -326,6 +326,19 @@
+- 	  This enables support for the ARMv8 based Realtek chipsets,
+- 	  like the RTD1295.
+- 
+-+config ARCH_REALTEK_TAURUS
+-+	bool "Realtek Taurus family SoCs"
+-+	depends on ARCH_REALTEK
+-+	select ARM_GIC_V3
+-+	select COMMON_CLK
+-+	select PINCTRL
+-+	select REALTEK_TAURUS_PERI_IRQ
+-+	select RESET_REALTEK_TAURUS
+-+	select SOC_REALTEK_TAURUS
+-+	help
+-+	  Support for the Realtek Taurus family Cortex-A55 PON gateway SoCs,
+-+	  such as RTL8277C, RTL9617C and RTL9617CM.
+-+
+- config ARCH_RENESAS
+- 	bool "Renesas SoC Platforms"
+- 	help
+diff --git a/target/linux/rtl9617c/patches-6.18/300-rtl9617c-platform-gpio.patch b/target/linux/rtl9617c/patches-6.18/300-rtl9617c-platform-gpio.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d739211e6089a80e3b29424dc0ff05328ca9f9f
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/300-rtl9617c-platform-gpio.patch
+@@ -0,0 +1,214 @@
++Subject: [PATCH] rtl9617c platform gpio
++
++Consolidate independent subsystem integration changes in their original order.
++Original patch metadata is retained below.
++
++300-rtl9617c-platform.patch
++Subject: [PATCH] rtl9617c platform
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++300-platform.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] arm64: add Realtek Taurus SoC platform
++
++Add the ARCH_REALTEK_TAURUS platform option for the Realtek Taurus
++family of Cortex-A55 PON gateway SoCs such as the RTL9617C.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++301-irqchip.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] irqchip: add Realtek Taurus peripheral interrupt controller
++
++Hook the Taurus peripheral interrupt controller driver, provided via
++files-6.18, into the irqchip subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++302-clk.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] clk: add Realtek Taurus clock controller driver
++
++Add the Kconfig and Makefile glue for the Taurus clock controller
++driver provided via files-6.18.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++303-rtl9617c-pinctrl-gpio.patch
++Subject: [PATCH] rtl9617c pinctrl gpio
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++303-pinctrl.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] pinctrl: add Realtek Taurus pin controller driver
++
++Hook the Taurus pin controller driver, provided via files-6.18,
++into the pinctrl subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++304-gpio.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] gpio: add Realtek Taurus GPIO controller driver
++
++Hook the Taurus GPIO controller driver, provided via files-6.18,
++into the gpio subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++diff --git a/arch/arm64/Kconfig.platforms b/arch/arm64/Kconfig.platforms
++--- a/arch/arm64/Kconfig.platforms
+++++ b/arch/arm64/Kconfig.platforms
++@@ -326,6 +326,19 @@
++ 	  This enables support for the ARMv8 based Realtek chipsets,
++ 	  like the RTD1295.
++ 
+++config ARCH_REALTEK_TAURUS
+++	bool "Realtek Taurus family SoCs"
+++	depends on ARCH_REALTEK
+++	select ARM_GIC_V3
+++	select COMMON_CLK
+++	select PINCTRL
+++	select REALTEK_TAURUS_PERI_IRQ
+++	select RESET_REALTEK_TAURUS
+++	select SOC_REALTEK_TAURUS
+++	help
+++	  Support for the Realtek Taurus family Cortex-A55 PON gateway SoCs,
+++	  such as RTL8277C, RTL9617C and RTL9617CM.
+++
++ config ARCH_RENESAS
++ 	bool "Renesas SoC Platforms"
++ 	help
++diff --git a/drivers/irqchip/Kconfig b/drivers/irqchip/Kconfig
++--- a/drivers/irqchip/Kconfig
+++++ b/drivers/irqchip/Kconfig
++@@ -823,4 +823,11 @@
++ 	  chained controller, routing all interrupt source in P-Chip to
++ 	  the primary controller on C-Chip.
++ 
+++config REALTEK_TAURUS_PERI_IRQ
+++	bool
+++	select GENERIC_IRQ_CHIP
+++	select IRQ_DOMAIN
+++	help
+++	  Peripheral interrupt controller of the Realtek Taurus SoCs.
+++
++ endmenu
++diff --git a/drivers/irqchip/Makefile b/drivers/irqchip/Makefile
++--- a/drivers/irqchip/Makefile
+++++ b/drivers/irqchip/Makefile
++@@ -136,3 +136,4 @@
++ obj-$(CONFIG_MCHP_EIC)			+= irq-mchp-eic.o
++ obj-$(CONFIG_SOPHGO_SG2042_MSI)		+= irq-sg2042-msi.o
++ obj-$(CONFIG_SUNPLUS_SP7021_INTC)	+= irq-sp7021-intc.o
+++obj-$(CONFIG_REALTEK_TAURUS_PERI_IRQ)	+= irq-taurus-peri.o
++diff --git a/drivers/clk/Kconfig b/drivers/clk/Kconfig
++index 3a1611008..2f2cacf87 100644
++--- a/drivers/clk/Kconfig
+++++ b/drivers/clk/Kconfig
++@@ -530,6 +530,7 @@ source "drivers/clk/nuvoton/Kconfig"
++ source "drivers/clk/pistachio/Kconfig"
++ source "drivers/clk/qcom/Kconfig"
++ source "drivers/clk/ralink/Kconfig"
+++source "drivers/clk/realtek/Kconfig"
++ source "drivers/clk/renesas/Kconfig"
++ source "drivers/clk/rockchip/Kconfig"
++ source "drivers/clk/samsung/Kconfig"
++diff --git a/drivers/clk/Makefile b/drivers/clk/Makefile
++index 61ec08404..a4ea8174a 100644
++--- a/drivers/clk/Makefile
+++++ b/drivers/clk/Makefile
++@@ -141,6 +141,7 @@ obj-$(CONFIG_COMMON_CLK_PISTACHIO)	+= pistachio/
++ obj-$(CONFIG_COMMON_CLK_PXA)		+= pxa/
++ obj-$(CONFIG_COMMON_CLK_QCOM)		+= qcom/
++ obj-y					+= ralink/
+++obj-y					+= realtek/
++ obj-y					+= renesas/
++ obj-$(CONFIG_ARCH_ROCKCHIP)		+= rockchip/
++ obj-$(CONFIG_COMMON_CLK_SAMSUNG)	+= samsung/
++
++diff --git a/drivers/clk/realtek/Kconfig b/drivers/clk/realtek/Kconfig
++new file mode 100644
++index 0000000..5639465
++--- /dev/null
+++++ b/drivers/clk/realtek/Kconfig
++@@ -0,0 +1,8 @@
+++# SPDX-License-Identifier: GPL-2.0-only
+++config CLK_REALTEK_TAURUS
+++	bool "Realtek Taurus SoC clock controller"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select PM_OPP
+++	help
+++	  Clock tree of the Realtek Taurus SoCs: PLLs, muxes, dividers,
+++	  gates and the CPU frequency daemon.
++diff --git a/drivers/clk/realtek/Makefile b/drivers/clk/realtek/Makefile
++new file mode 100644
++index 0000000..b6636ce
++--- /dev/null
+++++ b/drivers/clk/realtek/Makefile
++@@ -0,0 +1,2 @@
+++# SPDX-License-Identifier: GPL-2.0-only
+++obj-$(CONFIG_CLK_REALTEK_TAURUS) += clk-taurus.o
++diff --git a/drivers/pinctrl/realtek/Kconfig b/drivers/pinctrl/realtek/Kconfig
++--- a/drivers/pinctrl/realtek/Kconfig
+++++ b/drivers/pinctrl/realtek/Kconfig
++@@ -7,8 +7,16 @@
++ 	select PINMUX
++ 	select GENERIC_PINCONF
++ 	select REGMAP_MMIO
++ 
+++config PINCTRL_REALTEK_TAURUS
+++	bool "Realtek Taurus pin controller driver"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select PINMUX
+++	select PINCONF
+++	select GENERIC_PINCONF
+++	select REGMAP_MMIO
+++
++ config PINCTRL_RTD1619B
++ 	tristate "Realtek DHC 1619B pin controller driver"
++ 	depends on PINCTRL_RTD
++ 	default y
++diff --git a/drivers/pinctrl/realtek/Makefile b/drivers/pinctrl/realtek/Makefile
++--- a/drivers/pinctrl/realtek/Makefile
+++++ b/drivers/pinctrl/realtek/Makefile
++@@ -1,6 +1,7 @@
++ # SPDX-License-Identifier: GPL-2.0-or-later
++ # Realtek DHC pin control drivers
++ obj-$(CONFIG_PINCTRL_RTD)		+= pinctrl-rtd.o
+++obj-$(CONFIG_PINCTRL_REALTEK_TAURUS)	+= pinctrl-taurus.o
++ obj-$(CONFIG_PINCTRL_RTD1619B)		+= pinctrl-rtd1619b.o
++ obj-$(CONFIG_PINCTRL_RTD1319D)		+= pinctrl-rtd1319d.o
++ obj-$(CONFIG_PINCTRL_RTD1315E)		+= pinctrl-rtd1315e.o
++diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
++--- a/drivers/gpio/Kconfig
+++++ b/drivers/gpio/Kconfig
++@@ -640,6 +640,13 @@
++ 	  Say yes here to support GPIO functionality and GPIO interrupt on
++ 	  Realtek DHC SoCs.
++ 
+++config GPIO_REALTEK_TAURUS
+++	tristate "Realtek Taurus GPIO controller"
+++	depends on ARCH_REALTEK_TAURUS && OF_GPIO && PINCTRL_REALTEK_TAURUS
+++	help
+++	  GPIO data and direction control for the five GPIO banks of the
+++	  Realtek Taurus SoCs.
+++
++ config GPIO_SAMA5D2_PIOBU
++ 	tristate "SAMA5D2 PIOBU GPIO support"
++ 	depends on MFD_SYSCON
++diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
++--- a/drivers/gpio/Makefile
+++++ b/drivers/gpio/Makefile
++@@ -156,6 +156,7 @@
++ obj-$(CONFIG_GPIO_REG)			+= gpio-reg.o
++ obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
++ obj-$(CONFIG_GPIO_RTD)			+= gpio-rtd.o
+++obj-$(CONFIG_GPIO_REALTEK_TAURUS)	+= gpio-taurus.o
++ obj-$(CONFIG_ARCH_SA1100)		+= gpio-sa1100.o
++ obj-$(CONFIG_GPIO_SAMA5D2_PIOBU)	+= gpio-sama5d2-piobu.o
++ obj-$(CONFIG_GPIO_SCH311X)		+= gpio-sch311x.o
+diff --git a/target/linux/rtl9617c/patches-6.18/301-irqchip.patch b/target/linux/rtl9617c/patches-6.18/301-irqchip.patch
+deleted file mode 100644
+index a50bf4a6856a056bd6bee58ed890b36163b5d618..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/301-irqchip.patch
++++ /dev/null
+@@ -1,27 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] irqchip: add Realtek Taurus peripheral interrupt controller
+-
+-Hook the Taurus peripheral interrupt controller driver, provided via
+-files-6.18, into the irqchip subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/irqchip/Kconfig b/drivers/irqchip/Kconfig
+-@@ -823,4 +823,11 @@
+- 	  chained controller, routing all interrupt source in P-Chip to
+- 	  the primary controller on C-Chip.
+- 
+-+config REALTEK_TAURUS_PERI_IRQ
+-+	bool
+-+	select GENERIC_IRQ_CHIP
+-+	select IRQ_DOMAIN
+-+	help
+-+	  Peripheral interrupt controller of the Realtek Taurus SoCs.
+-+
+- endmenu
+-diff --git a/drivers/irqchip/Makefile b/drivers/irqchip/Makefile
+-@@ -136,3 +136,4 @@
+- obj-$(CONFIG_MCHP_EIC)			+= irq-mchp-eic.o
+- obj-$(CONFIG_SOPHGO_SG2042_MSI)		+= irq-sg2042-msi.o
+- obj-$(CONFIG_SUNPLUS_SP7021_INTC)	+= irq-sp7021-intc.o
+-+obj-$(CONFIG_REALTEK_TAURUS_PERI_IRQ)	+= irq-taurus-peri.o
+diff --git a/target/linux/rtl9617c/patches-6.18/302-clk.patch b/target/linux/rtl9617c/patches-6.18/302-clk.patch
+deleted file mode 100644
+index 986d585e6f96c3b88d95587a78d04d102c189aff..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/302-clk.patch
++++ /dev/null
+@@ -1,55 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] clk: add Realtek Taurus clock controller driver
+-
+-Add the Kconfig and Makefile glue for the Taurus clock controller
+-driver provided via files-6.18.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/clk/Kconfig b/drivers/clk/Kconfig
+-index 3a1611008..2f2cacf87 100644
+---- a/drivers/clk/Kconfig
+-+++ b/drivers/clk/Kconfig
+-@@ -530,6 +530,7 @@ source "drivers/clk/nuvoton/Kconfig"
+- source "drivers/clk/pistachio/Kconfig"
+- source "drivers/clk/qcom/Kconfig"
+- source "drivers/clk/ralink/Kconfig"
+-+source "drivers/clk/realtek/Kconfig"
+- source "drivers/clk/renesas/Kconfig"
+- source "drivers/clk/rockchip/Kconfig"
+- source "drivers/clk/samsung/Kconfig"
+-diff --git a/drivers/clk/Makefile b/drivers/clk/Makefile
+-index 61ec08404..a4ea8174a 100644
+---- a/drivers/clk/Makefile
+-+++ b/drivers/clk/Makefile
+-@@ -141,6 +141,7 @@ obj-$(CONFIG_COMMON_CLK_PISTACHIO)	+= pistachio/
+- obj-$(CONFIG_COMMON_CLK_PXA)		+= pxa/
+- obj-$(CONFIG_COMMON_CLK_QCOM)		+= qcom/
+- obj-y					+= ralink/
+-+obj-y					+= realtek/
+- obj-y					+= renesas/
+- obj-$(CONFIG_ARCH_ROCKCHIP)		+= rockchip/
+- obj-$(CONFIG_COMMON_CLK_SAMSUNG)	+= samsung/
+-
+-diff --git a/drivers/clk/realtek/Kconfig b/drivers/clk/realtek/Kconfig
+-new file mode 100644
+-index 0000000..5639465
+---- /dev/null
+-+++ b/drivers/clk/realtek/Kconfig
+-@@ -0,0 +1,8 @@
+-+# SPDX-License-Identifier: GPL-2.0-only
+-+config CLK_REALTEK_TAURUS
+-+	bool "Realtek Taurus SoC clock controller"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select PM_OPP
+-+	help
+-+	  Clock tree of the Realtek Taurus SoCs: PLLs, muxes, dividers,
+-+	  gates and the CPU frequency daemon.
+-diff --git a/drivers/clk/realtek/Makefile b/drivers/clk/realtek/Makefile
+-new file mode 100644
+-index 0000000..b6636ce
+---- /dev/null
+-+++ b/drivers/clk/realtek/Makefile
+-@@ -0,0 +1,2 @@
+-+# SPDX-License-Identifier: GPL-2.0-only
+-+obj-$(CONFIG_CLK_REALTEK_TAURUS) += clk-taurus.o
+diff --git a/target/linux/rtl9617c/patches-6.18/303-pinctrl.patch b/target/linux/rtl9617c/patches-6.18/303-pinctrl.patch
+deleted file mode 100644
+index 3daa8f5fffcc7d6c2645a889fe4383bab9ac2c0c..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/303-pinctrl.patch
++++ /dev/null
+@@ -1,32 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] pinctrl: add Realtek Taurus pin controller driver
+-
+-Hook the Taurus pin controller driver, provided via files-6.18,
+-into the pinctrl subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/pinctrl/realtek/Kconfig b/drivers/pinctrl/realtek/Kconfig
+-@@ -4,6 +4,13 @@
+- 	tristate "Realtek DHC core pin controller driver"
+- 	depends on ARCH_REALTEK
+- 	default y
+-+
+-+config PINCTRL_REALTEK_TAURUS
+-+	bool "Realtek Taurus pin controller driver"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select PINMUX
+-+	select PINCONF
+-+	select GENERIC_PINCONF
+- 	select PINMUX
+- 	select GENERIC_PINCONF
+- 	select REGMAP_MMIO
+-diff --git a/drivers/pinctrl/realtek/Makefile b/drivers/pinctrl/realtek/Makefile
+-@@ -1,6 +1,7 @@
+- # SPDX-License-Identifier: GPL-2.0-or-later
+- # Realtek DHC pin control drivers
+- obj-$(CONFIG_PINCTRL_RTD)		+= pinctrl-rtd.o
+-+obj-$(CONFIG_PINCTRL_REALTEK_TAURUS)	+= pinctrl-taurus.o
+- obj-$(CONFIG_PINCTRL_RTD1619B)		+= pinctrl-rtd1619b.o
+- obj-$(CONFIG_PINCTRL_RTD1319D)		+= pinctrl-rtd1319d.o
+- obj-$(CONFIG_PINCTRL_RTD1315E)		+= pinctrl-rtd1315e.o
+diff --git a/target/linux/rtl9617c/patches-6.18/304-gpio.patch b/target/linux/rtl9617c/patches-6.18/304-gpio.patch
+deleted file mode 100644
+index c11ee65b82d90f0a80f696c1297c9225ed47ddd0..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/304-gpio.patch
++++ /dev/null
+@@ -1,32 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] gpio: add Realtek Taurus GPIO controller driver
+-
+-Hook the Taurus GPIO controller driver, provided via files-6.18,
+-into the gpio subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+-@@ -640,6 +640,13 @@
+- 	  Say yes here to support GPIO functionality and GPIO interrupt on
+- 	  Realtek DHC SoCs.
+- 
+-+config GPIO_REALTEK_TAURUS
+-+	tristate "Realtek Taurus GPIO controller"
+-+	depends on ARCH_REALTEK_TAURUS && OF_GPIO && PINCTRL_REALTEK_TAURUS
+-+	help
+-+	  GPIO data and direction control for the five GPIO banks of the
+-+	  Realtek Taurus SoCs.
+-+
+- config GPIO_SAMA5D2_PIOBU
+- 	tristate "SAMA5D2 PIOBU GPIO support"
+- 	depends on MFD_SYSCON
+-diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+-@@ -155,6 +155,7 @@
+- obj-$(CONFIG_GPIO_REG)			+= gpio-reg.o
+- obj-$(CONFIG_GPIO_ROCKCHIP)	+= gpio-rockchip.o
+- obj-$(CONFIG_GPIO_RTD)			+= gpio-rtd.o
+-+obj-$(CONFIG_GPIO_REALTEK_TAURUS)	+= gpio-taurus.o
+- obj-$(CONFIG_ARCH_SA1100)		+= gpio-sa1100.o
+- obj-$(CONFIG_GPIO_SAMA5D2_PIOBU)	+= gpio-sama5d2-piobu.o
+- obj-$(CONFIG_GPIO_SCH311X)		+= gpio-sch311x.o
+diff --git a/target/linux/rtl9617c/patches-6.18/305-rtl9617c-system-peripherals.patch b/target/linux/rtl9617c/patches-6.18/305-rtl9617c-system-peripherals.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc2c50d504d7b86d80bac7f90dd7901b81fcdc1a
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/305-rtl9617c-system-peripherals.patch
+@@ -0,0 +1,339 @@
++Subject: [PATCH] rtl9617c system peripherals
++
++Consolidate independent subsystem integration changes in their original order.
++Original patch metadata is retained below.
++
++305-rtl9617c-system-drivers.patch
++Subject: [PATCH] rtl9617c system drivers
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++305-serial.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] serial: add Realtek Taurus UART controller driver
++
++Hook the Taurus UART controller driver, provided via files-6.18,
++into the serial subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++306-watchdog.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] watchdog: add Realtek Taurus watchdog driver
++
++Hook the Taurus watchdog driver, provided via files-6.18, into the
++watchdog subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++307-thermal.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] thermal: add Realtek Taurus thermal sensor driver
++
++Hook the Taurus thermal sensor driver, provided via files-6.18,
++into the thermal subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++308-rtl9617c-i2c-spi.patch
++Subject: [PATCH] rtl9617c i2c spi
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++308-i2c.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] i2c: add Realtek Taurus I2C controller driver
++
++Hook the Taurus I2C controller driver, provided via files-6.18,
++into the i2c subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++309-spi.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] spi: add Realtek Taurus QSPI controller driver
++
++Hook the Taurus QSPI controller driver, provided via files-6.18,
++into the spi subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++311-rtl9617c-reset-soc-otp.patch
++Subject: [PATCH] rtl9617c reset soc otp
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++311-reset.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] reset: add Realtek Taurus reset controller driver
++
++Hook the Taurus reset controller driver, provided via files-6.18,
++into the reset subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++312-soc.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] soc: add Realtek Taurus SoC identification and spare registers drivers
++
++Add the Kconfig and Makefile glue for the Taurus SoC identification and
++spare register drivers provided via files-6.18.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++313-otp.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] nvmem: add Realtek Taurus OTP controller driver
++
++Hook the Taurus OTP nvmem driver, provided via files-6.18, into the
++nvmem subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
++--- a/drivers/tty/serial/Kconfig
+++++ b/drivers/tty/serial/Kconfig
++@@ -1486,6 +1486,21 @@
++ 	  Say 'Y' here if you wish to use the RDA8810PL UART as the system
++ 	  console. Only earlycon is implemented currently.
++ 
+++config SERIAL_REALTEK_TAURUS
+++	tristate "Realtek Taurus UART"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select SERIAL_CORE
+++	help
+++	  Driver for the UARTs of Realtek Taurus SoCs.
+++
+++config SERIAL_REALTEK_TAURUS_CONSOLE
+++	bool "Console on Realtek Taurus UART"
+++	depends on SERIAL_REALTEK_TAURUS=y
+++	select SERIAL_CORE_CONSOLE
+++	select SERIAL_EARLYCON
+++	help
+++	  Serial console and earlycon on the Taurus UART.
+++
++ config SERIAL_MILBEAUT_USIO
++ 	tristate "Milbeaut USIO/UART serial port support"
++ 	depends on ARCH_MILBEAUT || (COMPILE_TEST && OF)
++diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
++--- a/drivers/tty/serial/Makefile
+++++ b/drivers/tty/serial/Makefile
++@@ -70,6 +70,7 @@
++ obj-$(CONFIG_SERIAL_QCOM_GENI)		+= qcom_geni_serial.o
++ obj-$(CONFIG_SERIAL_QE)			+= ucc_uart.o
++ obj-$(CONFIG_SERIAL_RDA)		+= rda-uart.o
+++obj-$(CONFIG_SERIAL_REALTEK_TAURUS)	+= serial-taurus.o
++ obj-$(CONFIG_SERIAL_RP2)		+= rp2.o
++ obj-$(CONFIG_SERIAL_RSCI)		+= rsci.o
++ obj-$(CONFIG_SERIAL_SA1100)		+= sa1100.o
++diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
++--- a/drivers/watchdog/Kconfig
+++++ b/drivers/watchdog/Kconfig
++@@ -1076,6 +1076,13 @@
++ 
++ 	  When built as a module this will be called realtek_otto_wdt.
++ 
+++config REALTEK_TAURUS_WATCHDOG
+++	tristate "Realtek Taurus watchdog"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select WATCHDOG_CORE
+++	help
+++	  Peripheral watchdog driver for Realtek Taurus SoCs.
+++
++ config SPRD_WATCHDOG
++ 	tristate "Spreadtrum watchdog support"
++ 	depends on ARCH_SPRD || COMPILE_TEST
++diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
++--- a/drivers/watchdog/Makefile
+++++ b/drivers/watchdog/Makefile
++@@ -185,6 +185,7 @@
++ obj-$(CONFIG_PIC32_WDT) += pic32-wdt.o
++ obj-$(CONFIG_PIC32_DMT) += pic32-dmt.o
++ obj-$(CONFIG_REALTEK_OTTO_WDT) += realtek_otto_wdt.o
+++obj-$(CONFIG_REALTEK_TAURUS_WATCHDOG) += taurus-wdt.o
++ 
++ # PARISC Architecture
++ 
++diff --git a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
++--- a/drivers/thermal/Kconfig
+++++ b/drivers/thermal/Kconfig
++@@ -495,6 +495,13 @@
++ 	  Support for the Spreadtrum thermal sensor driver in the Linux thermal
++ 	  framework.
++ 
+++config REALTEK_TAURUS_THERMAL
+++	bool "Realtek Taurus SoC temperature sensor"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select THERMAL_OF
+++	help
+++	  Temperature sensor of the Realtek Taurus SoCs.
+++
++ config KHADAS_MCU_FAN_THERMAL
++ 	tristate "Khadas MCU controller FAN cooling support"
++ 	depends on OF
++diff --git a/drivers/thermal/Makefile b/drivers/thermal/Makefile
++--- a/drivers/thermal/Makefile
+++++ b/drivers/thermal/Makefile
++@@ -65,6 +65,7 @@
++ obj-$(CONFIG_UNIPHIER_THERMAL)	+= uniphier_thermal.o
++ obj-$(CONFIG_AMLOGIC_THERMAL)     += amlogic_thermal.o
++ obj-$(CONFIG_SPRD_THERMAL)	+= sprd_thermal.o
+++obj-$(CONFIG_REALTEK_TAURUS_THERMAL)	+= taurus-thermal.o
++ obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
++ obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
++ obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
++diff --git a/drivers/i2c/busses/Kconfig b/drivers/i2c/busses/Kconfig
++--- a/drivers/i2c/busses/Kconfig
+++++ b/drivers/i2c/busses/Kconfig
++@@ -1103,6 +1103,13 @@
++ 	  This driver can also be built as a module. If so, the module will
++ 	  be called i2c-rtl9300.
++ 
+++config I2C_REALTEK_TAURUS
+++	tristate "Realtek Taurus I2C controller"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	help
+++	  I2C controller of the Realtek Taurus SoCs. It carries the optical
+++	  front end (BOSA).
+++
++ config I2C_RZV2M
++ 	tristate "Renesas RZ/V2M adapter"
++ 	depends on ARCH_RENESAS || COMPILE_TEST
++diff --git a/drivers/i2c/busses/Makefile b/drivers/i2c/busses/Makefile
++--- a/drivers/i2c/busses/Makefile
+++++ b/drivers/i2c/busses/Makefile
++@@ -103,6 +103,7 @@
++ obj-$(CONFIG_I2C_QUP)		+= i2c-qup.o
++ obj-$(CONFIG_I2C_RIIC)		+= i2c-riic.o
++ obj-$(CONFIG_I2C_RK3X)		+= i2c-rk3x.o
+++obj-$(CONFIG_I2C_REALTEK_TAURUS)	+= i2c-taurus.o
++ obj-$(CONFIG_I2C_RTL9300)	+= i2c-rtl9300.o
++ obj-$(CONFIG_I2C_RZV2M)		+= i2c-rzv2m.o
++ obj-$(CONFIG_I2C_S3C2410)	+= i2c-s3c2410.o
++diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
++--- a/drivers/spi/Kconfig
+++++ b/drivers/spi/Kconfig
++@@ -25,6 +25,13 @@
++ 
++ if SPI
++ 
+++config SPI_REALTEK_TAURUS_QSPI
+++	tristate "Realtek Taurus QSPI controller"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select SPI_MEM
+++	help
+++	  QSPI flash controller of the Realtek Taurus SoCs.
+++
++ config SPI_DEBUG
++ 	bool "Debug support for SPI drivers"
++ 	depends on DEBUG_KERNEL
++diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
++--- a/drivers/spi/Makefile
+++++ b/drivers/spi/Makefile
++@@ -7,6 +7,7 @@
++ 
++ # small core, mostly translating board-specific
++ # config declarations into driver model code
+++obj-$(CONFIG_SPI_REALTEK_TAURUS_QSPI)	+= spi-taurus-qspi.o
++ obj-$(CONFIG_SPI_MASTER)		+= spi.o
++ obj-$(CONFIG_SPI_MEM)			+= spi-mem.o
++ obj-$(CONFIG_SPI_MUX)			+= spi-mux.o
++diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
++--- a/drivers/reset/Kconfig
+++++ b/drivers/reset/Kconfig
++@@ -259,6 +259,12 @@
++ 	  This driver uses SCMI Message Protocol to interact with the
++ 	  firmware controlling all the reset signals.
++ 
+++config RESET_REALTEK_TAURUS
+++	bool "Realtek Taurus reset controller"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	help
+++	  Block reset lines of the Realtek Taurus SoCs.
+++
++ config RESET_SIMPLE
++ 	bool "Simple Reset Controller Driver" if COMPILE_TEST || EXPERT
++ 	default ARCH_ASPEED || ARCH_BCMBCA || ARCH_BITMAIN || ARCH_REALTEK || ARCH_SOPHGO || ARCH_STM32 || (ARCH_INTEL_SOCFPGA && ARM64) || ARCH_SUNXI || ARC
++diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
++--- a/drivers/reset/Makefile
+++++ b/drivers/reset/Makefile
++@@ -5,6 +5,7 @@
++ obj-y += starfive/
++ obj-y += sti/
++ obj-y += tegra/
+++obj-$(CONFIG_RESET_REALTEK_TAURUS)	+= reset-taurus.o
++ obj-$(CONFIG_RESET_A10SR) += reset-a10sr.o
++ obj-$(CONFIG_RESET_ASPEED) += reset-aspeed.o
++ obj-$(CONFIG_RESET_ATH79) += reset-ath79.o
++diff --git a/drivers/soc/Kconfig b/drivers/soc/Kconfig
++--- a/drivers/soc/Kconfig
+++++ b/drivers/soc/Kconfig
++@@ -21,6 +21,7 @@
++ source "drivers/soc/pxa/Kconfig"
++ source "drivers/soc/qcom/Kconfig"
++ source "drivers/soc/renesas/Kconfig"
+++source "drivers/soc/realtek/Kconfig"
++ source "drivers/soc/rockchip/Kconfig"
++ source "drivers/soc/samsung/Kconfig"
++ source "drivers/soc/sophgo/Kconfig"
++diff --git a/drivers/soc/Makefile b/drivers/soc/Makefile
++--- a/drivers/soc/Makefile
+++++ b/drivers/soc/Makefile
++@@ -27,6 +27,7 @@
++ obj-y				+= amlogic/
++ obj-y				+= qcom/
++ obj-y				+= renesas/
+++obj-y				+= realtek/
++ obj-y				+= rockchip/
++ obj-$(CONFIG_SOC_SAMSUNG)	+= samsung/
++ obj-y				+= sophgo/
++diff --git a/drivers/soc/realtek/Kconfig b/drivers/soc/realtek/Kconfig
++new file mode 100644
++--- /dev/null
+++++ b/drivers/soc/realtek/Kconfig
++@@ -0,0 +1,11 @@
+++config SOC_REALTEK_TAURUS
+++	bool
+++	select SOC_BUS
+++	help
+++	  SoC identification support for the Realtek Taurus SoCs.
+++
+++config REALTEK_TAURUS_SPARE_REG
+++	bool "Realtek Taurus spare register driver"
+++	depends on SOC_REALTEK_TAURUS
+++	help
+++	  PER_SPARE register helper of the Realtek Taurus SoCs.
++diff --git a/drivers/soc/realtek/Makefile b/drivers/soc/realtek/Makefile
++new file mode 100644
++--- /dev/null
+++++ b/drivers/soc/realtek/Makefile
++@@ -0,0 +1,3 @@
+++# SPDX-License-Identifier: GPL-2.0
+++obj-$(CONFIG_SOC_REALTEK_TAURUS)	+= soc-taurus.o
+++obj-$(CONFIG_REALTEK_TAURUS_SPARE_REG)	+= taurus-spare-reg.o
++diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
++--- a/drivers/nvmem/Kconfig
+++++ b/drivers/nvmem/Kconfig
++@@ -486,4 +486,11 @@
++ 	  This driver can also be built as a module. If so, the module
++ 	  will be called nvmem_qoriq_efuse.
++ 
+++config NVMEM_REALTEK_TAURUS_OTP
+++	tristate "Realtek Taurus OTP nvmem"
+++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+++	help
+++	  One-time programmable memory of the Realtek Taurus SoCs, exposed
+++	  through the SMC OTP service of the secure monitor.
+++
++ endif
++diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
++--- a/drivers/nvmem/Makefile
+++++ b/drivers/nvmem/Makefile
++@@ -95,3 +95,4 @@
++ nvmem_zynqmp_nvmem-y			:= zynqmp_nvmem.o
++ obj-$(CONFIG_NVMEM_QORIQ_EFUSE)		+= nvmem-qoriq-efuse.o
++ nvmem-qoriq-efuse-y			:= qoriq-efuse.o
+++obj-$(CONFIG_NVMEM_REALTEK_TAURUS_OTP)	+= taurus-otp.o
+diff --git a/target/linux/rtl9617c/patches-6.18/305-serial.patch b/target/linux/rtl9617c/patches-6.18/305-serial.patch
+deleted file mode 100644
+index 989821e3b07ba857a7fb1b50e085808784c199bd..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/305-serial.patch
++++ /dev/null
+@@ -1,40 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] serial: add Realtek Taurus UART controller driver
+-
+-Hook the Taurus UART controller driver, provided via files-6.18,
+-into the serial subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/tty/serial/Kconfig b/drivers/tty/serial/Kconfig
+-@@ -1486,6 +1486,21 @@
+- 	  Say 'Y' here if you wish to use the RDA8810PL UART as the system
+- 	  console. Only earlycon is implemented currently.
+- 
+-+config SERIAL_REALTEK_TAURUS
+-+	tristate "Realtek Taurus UART"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select SERIAL_CORE
+-+	help
+-+	  Driver for the UARTs of Realtek Taurus SoCs.
+-+
+-+config SERIAL_REALTEK_TAURUS_CONSOLE
+-+	bool "Console on Realtek Taurus UART"
+-+	depends on SERIAL_REALTEK_TAURUS=y
+-+	select SERIAL_CORE_CONSOLE
+-+	select SERIAL_EARLYCON
+-+	help
+-+	  Serial console and earlycon on the Taurus UART.
+-+
+- config SERIAL_MILBEAUT_USIO
+- 	tristate "Milbeaut USIO/UART serial port support"
+- 	depends on ARCH_MILBEAUT || (COMPILE_TEST && OF)
+-diff --git a/drivers/tty/serial/Makefile b/drivers/tty/serial/Makefile
+-@@ -70,6 +70,7 @@
+- obj-$(CONFIG_SERIAL_QCOM_GENI)		+= qcom_geni_serial.o
+- obj-$(CONFIG_SERIAL_QE)			+= ucc_uart.o
+- obj-$(CONFIG_SERIAL_RDA)		+= rda-uart.o
+-+obj-$(CONFIG_SERIAL_REALTEK_TAURUS)	+= serial-taurus.o
+- obj-$(CONFIG_SERIAL_RP2)		+= rp2.o
+- obj-$(CONFIG_SERIAL_RSCI)		+= rsci.o
+- obj-$(CONFIG_SERIAL_SA1100)		+= sa1100.o
+diff --git a/target/linux/rtl9617c/patches-6.18/306-watchdog.patch b/target/linux/rtl9617c/patches-6.18/306-watchdog.patch
+deleted file mode 100644
+index c55c01cb3a3bff2848f489c8b21c3c7bbbf05e61..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/306-watchdog.patch
++++ /dev/null
+@@ -1,32 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] watchdog: add Realtek Taurus watchdog driver
+-
+-Hook the Taurus watchdog driver, provided via files-6.18, into the
+-watchdog subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/watchdog/Kconfig b/drivers/watchdog/Kconfig
+-@@ -1076,6 +1076,13 @@
+- 
+- 	  When built as a module this will be called realtek_otto_wdt.
+- 
+-+config REALTEK_TAURUS_WATCHDOG
+-+	tristate "Realtek Taurus watchdog"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select WATCHDOG_CORE
+-+	help
+-+	  Peripheral watchdog driver for Realtek Taurus SoCs.
+-+
+- config SPRD_WATCHDOG
+- 	tristate "Spreadtrum watchdog support"
+- 	depends on ARCH_SPRD || COMPILE_TEST
+-diff --git a/drivers/watchdog/Makefile b/drivers/watchdog/Makefile
+-@@ -185,6 +185,7 @@
+- obj-$(CONFIG_PIC32_WDT) += pic32-wdt.o
+- obj-$(CONFIG_PIC32_DMT) += pic32-dmt.o
+- obj-$(CONFIG_REALTEK_OTTO_WDT) += realtek_otto_wdt.o
+-+obj-$(CONFIG_REALTEK_TAURUS_WATCHDOG) += taurus-wdt.o
+- 
+- # PARISC Architecture
+- 
+diff --git a/target/linux/rtl9617c/patches-6.18/307-thermal.patch b/target/linux/rtl9617c/patches-6.18/307-thermal.patch
+deleted file mode 100644
+index 3db5a0079f0673b3c908b108be1fdf417b96da9f..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/307-thermal.patch
++++ /dev/null
+@@ -1,32 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] thermal: add Realtek Taurus thermal sensor driver
+-
+-Hook the Taurus thermal sensor driver, provided via files-6.18,
+-into the thermal subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/thermal/Kconfig b/drivers/thermal/Kconfig
+-@@ -495,6 +495,13 @@
+- 	  Support for the Spreadtrum thermal sensor driver in the Linux thermal
+- 	  framework.
+- 
+-+config REALTEK_TAURUS_THERMAL
+-+	bool "Realtek Taurus SoC temperature sensor"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select THERMAL_OF
+-+	help
+-+	  Temperature sensor of the Realtek Taurus SoCs.
+-+
+- config KHADAS_MCU_FAN_THERMAL
+- 	tristate "Khadas MCU controller FAN cooling support"
+- 	depends on OF
+-diff --git a/drivers/thermal/Makefile b/drivers/thermal/Makefile
+-@@ -65,6 +65,7 @@
+- obj-$(CONFIG_UNIPHIER_THERMAL)	+= uniphier_thermal.o
+- obj-$(CONFIG_AMLOGIC_THERMAL)     += amlogic_thermal.o
+- obj-$(CONFIG_SPRD_THERMAL)	+= sprd_thermal.o
+-+obj-$(CONFIG_REALTEK_TAURUS_THERMAL)	+= taurus-thermal.o
+- obj-$(CONFIG_KHADAS_MCU_FAN_THERMAL)	+= khadas_mcu_fan.o
+- obj-$(CONFIG_LOONGSON2_THERMAL)	+= loongson2_thermal.o
+- obj-$(CONFIG_THERMAL_CORE_TESTING)	+= testing/
+diff --git a/target/linux/rtl9617c/patches-6.18/308-i2c.patch b/target/linux/rtl9617c/patches-6.18/308-i2c.patch
+deleted file mode 100644
+index e91bf667ce6abb37526101980d1cfd0b5076c951..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/308-i2c.patch
++++ /dev/null
+@@ -1,32 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] i2c: add Realtek Taurus I2C controller driver
+-
+-Hook the Taurus I2C controller driver, provided via files-6.18,
+-into the i2c subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/i2c/busses/Kconfig b/drivers/i2c/busses/Kconfig
+-@@ -1103,6 +1103,13 @@
+- 	  This driver can also be built as a module. If so, the module will
+- 	  be called i2c-rtl9300.
+- 
+-+config I2C_REALTEK_TAURUS
+-+	tristate "Realtek Taurus I2C controller"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	help
+-+	  I2C controller of the Realtek Taurus SoCs. It carries the optical
+-+	  front end (BOSA).
+-+
+- config I2C_RZV2M
+- 	tristate "Renesas RZ/V2M adapter"
+- 	depends on ARCH_RENESAS || COMPILE_TEST
+-diff --git a/drivers/i2c/busses/Makefile b/drivers/i2c/busses/Makefile
+-@@ -103,6 +103,7 @@
+- obj-$(CONFIG_I2C_QUP)		+= i2c-qup.o
+- obj-$(CONFIG_I2C_RIIC)		+= i2c-riic.o
+- obj-$(CONFIG_I2C_RK3X)		+= i2c-rk3x.o
+-+obj-$(CONFIG_I2C_REALTEK_TAURUS)	+= i2c-taurus.o
+- obj-$(CONFIG_I2C_RTL9300)	+= i2c-rtl9300.o
+- obj-$(CONFIG_I2C_RZV2M)		+= i2c-rzv2m.o
+- obj-$(CONFIG_I2C_S3C2410)	+= i2c-s3c2410.o
+diff --git a/target/linux/rtl9617c/patches-6.18/309-spi.patch b/target/linux/rtl9617c/patches-6.18/309-spi.patch
+deleted file mode 100644
+index 8b9d0a9315a9aaf141b1eb5e7dd4f8cd665314fc..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/309-spi.patch
++++ /dev/null
+@@ -1,32 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] spi: add Realtek Taurus QSPI controller driver
+-
+-Hook the Taurus QSPI controller driver, provided via files-6.18,
+-into the spi subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+-@@ -25,6 +25,13 @@
+- 
+- if SPI
+- 
+-+config SPI_REALTEK_TAURUS_QSPI
+-+	tristate "Realtek Taurus QSPI controller"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select SPI_MEM
+-+	help
+-+	  QSPI flash controller of the Realtek Taurus SoCs.
+-+
+- config SPI_DEBUG
+- 	bool "Debug support for SPI drivers"
+- 	depends on DEBUG_KERNEL
+-diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
+-@@ -7,6 +7,7 @@
+- 
+- # small core, mostly translating board-specific
+- # config declarations into driver model code
+-+obj-$(CONFIG_SPI_REALTEK_TAURUS_QSPI)	+= spi-taurus-qspi.o
+- obj-$(CONFIG_SPI_MASTER)		+= spi.o
+- obj-$(CONFIG_SPI_MEM)			+= spi-mem.o
+- obj-$(CONFIG_SPI_MUX)			+= spi-mux.o
+diff --git a/target/linux/rtl9617c/patches-6.18/310-mtd-xtx.patch b/target/linux/rtl9617c/patches-6.18/310-mtd-xtx.patch
+deleted file mode 100644
+index 409cf5e300dae67e9577f867f3807c8ec1abfffa..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/310-mtd-xtx.patch
++++ /dev/null
+@@ -1,29 +0,0 @@
+-From: crysister <37686966+crysister@users.noreply.github.com>
+-Subject: [PATCH] mtd: spinand: xtx: add support for XT26G02C SPI NAND
+-
+-Add the XTX XT26G02C (2 Gbit, 2048+128 page, 8-bit/512B ECC) SPI NAND
+-flash device ID entry used on RTL9617C boards.
+-
+-Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+----
+-diff --git a/drivers/mtd/nand/spi/xtx.c b/drivers/mtd/nand/spi/xtx.c
+-index 5915b37b4..5c40f024c 100644
+---- a/drivers/mtd/nand/spi/xtx.c
+-+++ b/drivers/mtd/nand/spi/xtx.c
+-@@ -209,6 +209,16 @@ static const struct spinand_info xtx_spinand_table[] = {
+- 		     0,
+- 		     SPINAND_ECCINFO(&xt26xxxd_ooblayout,
+- 				     xt26xxxd_ecc_get_status)),
+-+	SPINAND_INFO("XT26G02C",
+-+		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_ADDR, 0x12),
+-+		     NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1),
+-+		     NAND_ECCREQ(8, 512),
+-+		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+-+					      &write_cache_variants,
+-+					      &update_cache_variants),
+-+		     0,
+-+		     SPINAND_ECCINFO(&xt26xxxd_ooblayout,
+-+				     xt26xxxd_ecc_get_status)),
+- 	SPINAND_INFO("XT26G12D",
+- 		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_ADDR, 0x35),
+- 		     NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1),
+diff --git a/target/linux/rtl9617c/patches-6.18/311-reset.patch b/target/linux/rtl9617c/patches-6.18/311-reset.patch
+deleted file mode 100644
+index aff2b5d8a3d732d0d829518587cdcf616255de26..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/311-reset.patch
++++ /dev/null
+@@ -1,31 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] reset: add Realtek Taurus reset controller driver
+-
+-Hook the Taurus reset controller driver, provided via files-6.18,
+-into the reset subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/reset/Kconfig b/drivers/reset/Kconfig
+-@@ -259,6 +259,12 @@
+- 	  This driver uses SCMI Message Protocol to interact with the
+- 	  firmware controlling all the reset signals.
+- 
+-+config RESET_REALTEK_TAURUS
+-+	bool "Realtek Taurus reset controller"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	help
+-+	  Block reset lines of the Realtek Taurus SoCs.
+-+
+- config RESET_SIMPLE
+- 	bool "Simple Reset Controller Driver" if COMPILE_TEST || EXPERT
+- 	default ARCH_ASPEED || ARCH_BCMBCA || ARCH_BITMAIN || ARCH_REALTEK || ARCH_SOPHGO || ARCH_STM32 || (ARCH_INTEL_SOCFPGA && ARM64) || ARCH_SUNXI || ARC
+-diff --git a/drivers/reset/Makefile b/drivers/reset/Makefile
+-@@ -5,6 +5,7 @@
+- obj-y += starfive/
+- obj-y += sti/
+- obj-y += tegra/
+-+obj-$(CONFIG_RESET_REALTEK_TAURUS)	+= reset-taurus.o
+- obj-$(CONFIG_RESET_A10SR) += reset-a10sr.o
+- obj-$(CONFIG_RESET_ASPEED) += reset-aspeed.o
+- obj-$(CONFIG_RESET_ATH79) += reset-ath79.o
+diff --git a/target/linux/rtl9617c/patches-6.18/312-soc.patch b/target/linux/rtl9617c/patches-6.18/312-soc.patch
+deleted file mode 100644
+index 71c9744caa3255dfba76f74f19ac8c5794fb98cc..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/312-soc.patch
++++ /dev/null
+@@ -1,44 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] soc: add Realtek Taurus SoC identification and spare registers drivers
+-
+-Add the Kconfig and Makefile glue for the Taurus SoC identification and
+-spare register drivers provided via files-6.18.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/soc/Kconfig b/drivers/soc/Kconfig
+-@@ -21,6 +21,7 @@
+- source "drivers/soc/pxa/Kconfig"
+- source "drivers/soc/qcom/Kconfig"
+- source "drivers/soc/renesas/Kconfig"
+-+source "drivers/soc/realtek/Kconfig"
+- source "drivers/soc/rockchip/Kconfig"
+- source "drivers/soc/samsung/Kconfig"
+- source "drivers/soc/sophgo/Kconfig"
+-diff --git a/drivers/soc/Makefile b/drivers/soc/Makefile
+-@@ -27,6 +27,7 @@
+- obj-y				+= amlogic/
+- obj-y				+= qcom/
+- obj-y				+= renesas/
+-+obj-y				+= realtek/
+- obj-y				+= rockchip/
+- obj-$(CONFIG_SOC_SAMSUNG)	+= samsung/
+- obj-y				+= sophgo/
+-diff --git a/drivers/soc/realtek/Kconfig b/drivers/soc/realtek/Kconfig
+-@@ -0,0 +1,11 @@
+-+config SOC_REALTEK_TAURUS
+-+	bool
+-+	select SOC_BUS
+-+	help
+-+	  SoC identification support for the Realtek Taurus SoCs.
+-+
+-+config REALTEK_TAURUS_SPARE_REG
+-+	bool "Realtek Taurus spare register driver"
+-+	depends on SOC_REALTEK_TAURUS
+-+	help
+-+	  PER_SPARE register helper of the Realtek Taurus SoCs.
+-diff --git a/drivers/soc/realtek/Makefile b/drivers/soc/realtek/Makefile
+-@@ -0,0 +1,3 @@
+-+# SPDX-License-Identifier: GPL-2.0
+-+obj-$(CONFIG_SOC_REALTEK_TAURUS)	+= soc-taurus.o
+-+obj-$(CONFIG_REALTEK_TAURUS_SPARE_REG)	+= taurus-spare-reg.o
+diff --git a/target/linux/rtl9617c/patches-6.18/313-otp.patch b/target/linux/rtl9617c/patches-6.18/313-otp.patch
+deleted file mode 100644
+index a27e2642e445e0468d2f38961ef1a919c8589d7d..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/313-otp.patch
++++ /dev/null
+@@ -1,27 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] nvmem: add Realtek Taurus OTP controller driver
+-
+-Hook the Taurus OTP nvmem driver, provided via files-6.18, into the
+-nvmem subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/nvmem/Kconfig b/drivers/nvmem/Kconfig
+-@@ -474,4 +474,11 @@
+- 	  This driver can also be built as a module. If so, the module
+- 	  will be called nvmem_qoriq_efuse.
+- 
+-+config NVMEM_REALTEK_TAURUS_OTP
+-+	tristate "Realtek Taurus OTP nvmem"
+-+	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+-+	help
+-+	  One-time programmable memory of the Realtek Taurus SoCs, exposed
+-+	  through the SMC OTP service of the secure monitor.
+-+
+- endif
+-diff --git a/drivers/nvmem/Makefile b/drivers/nvmem/Makefile
+-@@ -93,3 +93,4 @@
+- nvmem_zynqmp_nvmem-y			:= zynqmp_nvmem.o
+- obj-$(CONFIG_NVMEM_QORIQ_EFUSE)		+= nvmem-qoriq-efuse.o
+- nvmem-qoriq-efuse-y			:= qoriq-efuse.o
+-+obj-$(CONFIG_NVMEM_REALTEK_TAURUS_OTP)	+= taurus-otp.o
+diff --git a/target/linux/rtl9617c/patches-6.18/314-rtl9617c-usb-pcie.patch b/target/linux/rtl9617c/patches-6.18/314-rtl9617c-usb-pcie.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..9d4269774bb586c3d911f2a337bae4e4844b3f9b
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/314-rtl9617c-usb-pcie.patch
+@@ -0,0 +1,79 @@
++Subject: [PATCH] rtl9617c usb pcie
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++314-usb-phy.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] usb: phy: add Realtek Taurus USB2/USB3 PHY drivers
++
++Hook the Taurus USB2 and USB3 PHY drivers, provided via files-6.18,
++into the USB PHY subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++315-pcie.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] PCI: dwc: add Realtek Taurus PCIe host controller driver
++
++Hook the Taurus DesignWare based PCIe host controller driver,
++provided via files-6.18, into the PCI subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
++--- a/drivers/usb/phy/Kconfig
+++++ b/drivers/usb/phy/Kconfig
++@@ -160,4 +160,18 @@
++ 	  Provides read/write operations to the ULPI phy register set for
++ 	  controllers with a viewport register (e.g. Chipidea/ARC controllers).
++ 
+++config PHY_REALTEK_TAURUS_USB2
+++	tristate "Realtek Taurus USB2 PHY driver"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select USB_PHY
+++	help
+++	  USB2 high speed PHY of the Realtek Taurus SoCs.
+++
+++config PHY_REALTEK_TAURUS_USB3
+++	tristate "Realtek Taurus USB3 PHY driver"
+++	depends on ARCH_REALTEK_TAURUS && OF
+++	select USB_PHY
+++	help
+++	  USB3 super speed PHY of the Realtek Taurus SoCs.
+++
++ endmenu
++diff --git a/drivers/usb/phy/Makefile b/drivers/usb/phy/Makefile
++--- a/drivers/usb/phy/Makefile
+++++ b/drivers/usb/phy/Makefile
++@@ -22,3 +22,5 @@
++ obj-$(CONFIG_USB_ULPI)			+= phy-ulpi.o
++ obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
++ obj-$(CONFIG_KEYSTONE_USB_PHY)		+= phy-keystone.o
+++obj-$(CONFIG_PHY_REALTEK_TAURUS_USB2)	+= phy-taurus-usb2.o
+++obj-$(CONFIG_PHY_REALTEK_TAURUS_USB3)	+= phy-taurus-usb3.o
++diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
++--- a/drivers/pci/controller/dwc/Kconfig
+++++ b/drivers/pci/controller/dwc/Kconfig
++@@ -366,6 +366,13 @@
++ 	  Enables support for the DesignWare PCIe controller in the
++ 	  Rockchip SoC (except RK3399) to work in endpoint mode.
++ 
+++config PCIE_REALTEK_TAURUS
+++	bool "Realtek Taurus PCIe host controller"
+++	depends on PCI && OF && ARCH_REALTEK_TAURUS
+++	select PCIE_DW_HOST
+++	help
+++	  DesignWare based PCIe host controller of the Realtek Taurus SoCs.
+++
++ config PCI_EXYNOS
++ 	tristate "Samsung Exynos PCIe controller"
++ 	depends on ARCH_EXYNOS || COMPILE_TEST
++diff --git a/drivers/pci/controller/dwc/Makefile b/drivers/pci/controller/dwc/Makefile
++--- a/drivers/pci/controller/dwc/Makefile
+++++ b/drivers/pci/controller/dwc/Makefile
++@@ -54,3 +54,4 @@
++ obj-$(CONFIG_ARM64) += pcie-tegra194-acpi.o
++ endif
++ endif
+++obj-$(CONFIG_PCIE_REALTEK_TAURUS) += pcie-taurus.o
+diff --git a/target/linux/rtl9617c/patches-6.18/314-usb-phy.patch b/target/linux/rtl9617c/patches-6.18/314-usb-phy.patch
+deleted file mode 100644
+index b58901464794f44bbc61a3310cf731c5c040fdad..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/314-usb-phy.patch
++++ /dev/null
+@@ -1,35 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] usb: phy: add Realtek Taurus USB2/USB3 PHY drivers
+-
+-Hook the Taurus USB2 and USB3 PHY drivers, provided via files-6.18,
+-into the USB PHY subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
+-@@ -160,4 +160,18 @@
+- 	  Provides read/write operations to the ULPI phy register set for
+- 	  controllers with a viewport register (e.g. Chipidea/ARC controllers).
+- 
+-+config PHY_REALTEK_TAURUS_USB2
+-+	tristate "Realtek Taurus USB2 PHY driver"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select USB_PHY
+-+	help
+-+	  USB2 high speed PHY of the Realtek Taurus SoCs.
+-+
+-+config PHY_REALTEK_TAURUS_USB3
+-+	tristate "Realtek Taurus USB3 PHY driver"
+-+	depends on ARCH_REALTEK_TAURUS && OF
+-+	select USB_PHY
+-+	help
+-+	  USB3 super speed PHY of the Realtek Taurus SoCs.
+-+
+- endmenu
+-diff --git a/drivers/usb/phy/Makefile b/drivers/usb/phy/Makefile
+-@@ -22,3 +22,5 @@
+- obj-$(CONFIG_USB_ULPI)			+= phy-ulpi.o
+- obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
+- obj-$(CONFIG_KEYSTONE_USB_PHY)		+= phy-keystone.o
+-+obj-$(CONFIG_PHY_REALTEK_TAURUS_USB2)	+= phy-taurus-usb2.o
+-+obj-$(CONFIG_PHY_REALTEK_TAURUS_USB3)	+= phy-taurus-usb3.o
+diff --git a/target/linux/rtl9617c/patches-6.18/315-pcie.patch b/target/linux/rtl9617c/patches-6.18/315-pcie.patch
+deleted file mode 100644
+index ce9813bc521b166300932d2fd1340616d12fe8d9..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/315-pcie.patch
++++ /dev/null
+@@ -1,29 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] PCI: dwc: add Realtek Taurus PCIe host controller driver
+-
+-Hook the Taurus DesignWare based PCIe host controller driver,
+-provided via files-6.18, into the PCI subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
+-@@ -366,6 +366,13 @@
+- 	  Enables support for the DesignWare PCIe controller in the
+- 	  Rockchip SoC (except RK3399) to work in endpoint mode.
+- 
+-+config PCIE_REALTEK_TAURUS
+-+	bool "Realtek Taurus PCIe host controller"
+-+	depends on PCI && OF && ARCH_REALTEK_TAURUS
+-+	select PCIE_DW_HOST
+-+	help
+-+	  DesignWare based PCIe host controller of the Realtek Taurus SoCs.
+-+
+- config PCI_EXYNOS
+- 	tristate "Samsung Exynos PCIe controller"
+- 	depends on ARCH_EXYNOS || COMPILE_TEST
+-diff --git a/drivers/pci/controller/dwc/Makefile b/drivers/pci/controller/dwc/Makefile
+-@@ -54,3 +54,4 @@
+- obj-$(CONFIG_ARM64) += pcie-tegra194-acpi.o
+- endif
+- endif
+-+obj-$(CONFIG_PCIE_REALTEK_TAURUS) += pcie-taurus.o
+diff --git a/target/linux/rtl9617c/patches-6.18/317-hwrng.patch b/target/linux/rtl9617c/patches-6.18/317-hwrng.patch
+deleted file mode 100644
+index 090b3ea900b3773cbc9a7fae939b32a7b7d29cec..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/317-hwrng.patch
++++ /dev/null
+@@ -1,28 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] hwrng: add Realtek Taurus TRNG driver
+-
+-Hook the Taurus true random number generator driver, provided via
+-files-6.18, into the hwrng subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
+-@@ -615,6 +615,12 @@
+- 
+- 	  If unsure, say Y.
+- 
+-+config HW_RANDOM_REALTEK_TAURUS
+-+	tristate "Realtek Taurus TRNG"
+-+	depends on HW_RANDOM && ARCH_REALTEK_TAURUS
+-+	help
+-+	  True random number generator of the Realtek Taurus SoCs.
+-+
+- endif # HW_RANDOM
+- 
+- config UML_RANDOM
+-diff --git a/drivers/char/hw_random/Makefile b/drivers/char/hw_random/Makefile
+-@@ -52,3 +52,4 @@
+- obj-$(CONFIG_HW_RANDOM_POLARFIRE_SOC) += mpfs-rng.o
+- obj-$(CONFIG_HW_RANDOM_ROCKCHIP) += rockchip-rng.o
+- obj-$(CONFIG_HW_RANDOM_JH7110) += jh7110-trng.o
+-+obj-$(CONFIG_HW_RANDOM_REALTEK_TAURUS) += taurus-trng.o
+diff --git a/target/linux/rtl9617c/patches-6.18/317-rtl9617c-rng-crypto.patch b/target/linux/rtl9617c/patches-6.18/317-rtl9617c-rng-crypto.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..b814da8c3379ff2abef28763c9af8569f3d52d02
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/317-rtl9617c-rng-crypto.patch
+@@ -0,0 +1,93 @@
++Subject: [PATCH] rtl9617c rng crypto
++
++Consolidate independent changes; preserve original authors and sign-offs.
++
++317-hwrng.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] hwrng: add Realtek Taurus TRNG driver
++
++Hook the Taurus true random number generator driver, provided via
++files-6.18, into the hwrng subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++318-crypto.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] crypto: add Realtek Taurus AES crypto engine driver
++
++Add the drivers/crypto/realtek Kconfig and Makefile glue for the
++Taurus AES crypto engine driver, whose source is provided via
++files-6.18, and hook the directory into the crypto subsystem.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++diff --git a/drivers/char/hw_random/Kconfig b/drivers/char/hw_random/Kconfig
++--- a/drivers/char/hw_random/Kconfig
+++++ b/drivers/char/hw_random/Kconfig
++@@ -615,6 +615,12 @@
++ 
++ 	  If unsure, say Y.
++ 
+++config HW_RANDOM_REALTEK_TAURUS
+++	tristate "Realtek Taurus TRNG"
+++	depends on HW_RANDOM && ARCH_REALTEK_TAURUS
+++	help
+++	  True random number generator of the Realtek Taurus SoCs.
+++
++ endif # HW_RANDOM
++ 
++ config UML_RANDOM
++diff --git a/drivers/char/hw_random/Makefile b/drivers/char/hw_random/Makefile
++--- a/drivers/char/hw_random/Makefile
+++++ b/drivers/char/hw_random/Makefile
++@@ -52,3 +52,4 @@
++ obj-$(CONFIG_HW_RANDOM_POLARFIRE_SOC) += mpfs-rng.o
++ obj-$(CONFIG_HW_RANDOM_ROCKCHIP) += rockchip-rng.o
++ obj-$(CONFIG_HW_RANDOM_JH7110) += jh7110-trng.o
+++obj-$(CONFIG_HW_RANDOM_REALTEK_TAURUS) += taurus-trng.o
++diff --git a/drivers/crypto/Kconfig b/drivers/crypto/Kconfig
++--- a/drivers/crypto/Kconfig
+++++ b/drivers/crypto/Kconfig
++@@ -874,5 +874,6 @@ source "drivers/crypto/aspeed/Kconfig"
++ source "drivers/crypto/starfive/Kconfig"
++ source "drivers/crypto/inside-secure/eip93/Kconfig"
++ source "drivers/crypto/ti/Kconfig"
+++source "drivers/crypto/realtek/Kconfig"
++ 
++ endif # CRYPTO_HW
++diff --git a/drivers/crypto/Makefile b/drivers/crypto/Makefile
++--- a/drivers/crypto/Makefile
+++++ b/drivers/crypto/Makefile
++@@ -49,3 +49,4 @@ obj-y += intel/
++ obj-y += starfive/
++ obj-y += cavium/
++ obj-y += ti/
+++obj-$(CONFIG_CRYPTO_DEV_REALTEK_TAURUS) += realtek/
++diff --git a/drivers/crypto/realtek/Kconfig b/drivers/crypto/realtek/Kconfig
++new file mode 100644
++index 0000000000..cc0f3874c98f8c1374fd714d51ae002a19b453ea
++--- /dev/null
+++++ b/drivers/crypto/realtek/Kconfig
++@@ -0,0 +1,13 @@
+++config CRYPTO_DEV_REALTEK_TAURUS
+++	tristate "Realtek Taurus IPsec Crypto Engine"
+++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+++	select CRYPTO_AEAD
+++	select CRYPTO_AES
+++	select CRYPTO_GCM
+++	select CRYPTO_SKCIPHER
+++	help
+++	  Support for the hardware cryptographic accelerator (AES-CBC and
+++	  AES-GCM/RFC4106) found on Realtek Taurus (RTL9617C) SoCs.
+++
+++	  To compile this driver as a module, choose M here: the module
+++	  will be called rtk-taurus-crypto.
++
++diff --git a/drivers/crypto/realtek/Makefile b/drivers/crypto/realtek/Makefile
++new file mode 100644
++index 0000000000..f10ceea81b1d6eeb6a349aacd28655522f908074
++--- /dev/null
+++++ b/drivers/crypto/realtek/Makefile
++@@ -0,0 +1,2 @@
+++# SPDX-License-Identifier: GPL-2.0
+++obj-$(CONFIG_CRYPTO_DEV_REALTEK_TAURUS) += rtk-taurus-crypto.o
+diff --git a/target/linux/rtl9617c/patches-6.18/318-crypto.patch b/target/linux/rtl9617c/patches-6.18/318-crypto.patch
+deleted file mode 100644
+index be1a405c9fc20e46dcbd0b41801bc98b88211d0a..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/318-crypto.patch
++++ /dev/null
+@@ -1,55 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] crypto: add Realtek Taurus AES crypto engine driver
+-
+-Add the drivers/crypto/realtek Kconfig and Makefile glue for the
+-Taurus AES crypto engine driver, whose source is provided via
+-files-6.18, and hook the directory into the crypto subsystem.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/drivers/crypto/Kconfig b/drivers/crypto/Kconfig
+---- a/drivers/crypto/Kconfig
+-+++ b/drivers/crypto/Kconfig
+-@@ -874,5 +874,6 @@ source "drivers/crypto/aspeed/Kconfig"
+- source "drivers/crypto/starfive/Kconfig"
+- source "drivers/crypto/inside-secure/eip93/Kconfig"
+- source "drivers/crypto/ti/Kconfig"
+-+source "drivers/crypto/realtek/Kconfig"
+- 
+- endif # CRYPTO_HW
+-diff --git a/drivers/crypto/Makefile b/drivers/crypto/Makefile
+---- a/drivers/crypto/Makefile
+-+++ b/drivers/crypto/Makefile
+-@@ -49,3 +49,4 @@ obj-y += intel/
+- obj-y += starfive/
+- obj-y += cavium/
+- obj-y += ti/
+-+obj-$(CONFIG_CRYPTO_DEV_REALTEK_TAURUS) += realtek/
+-diff --git a/drivers/crypto/realtek/Kconfig b/drivers/crypto/realtek/Kconfig
+-new file mode 100644
+-index 0000000000..cc0f3874c98f8c1374fd714d51ae002a19b453ea
+---- /dev/null
+-+++ b/drivers/crypto/realtek/Kconfig
+-@@ -0,0 +1,13 @@
+-+config CRYPTO_DEV_REALTEK_TAURUS
+-+	tristate "Realtek Taurus IPsec Crypto Engine"
+-+	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+-+	select CRYPTO_AEAD
+-+	select CRYPTO_AES
+-+	select CRYPTO_GCM
+-+	select CRYPTO_SKCIPHER
+-+	help
+-+	  Support for the hardware cryptographic accelerator (AES-CBC and
+-+	  AES-GCM/RFC4106) found on Realtek Taurus (RTL9617C) SoCs.
+-+
+-+	  To compile this driver as a module, choose M here: the module
+-+	  will be called rtk-taurus-crypto.
+-
+-diff --git a/drivers/crypto/realtek/Makefile b/drivers/crypto/realtek/Makefile
+-new file mode 100644
+-index 0000000000..f10ceea81b1d6eeb6a349aacd28655522f908074
+---- /dev/null
+-+++ b/drivers/crypto/realtek/Makefile
+-@@ -0,0 +1,2 @@
+-+# SPDX-License-Identifier: GPL-2.0
+-+obj-$(CONFIG_CRYPTO_DEV_REALTEK_TAURUS) += rtk-taurus-crypto.o
+diff --git a/target/linux/rtl9617c/patches-6.18/402-mtd-spinand-gsto.patch b/target/linux/rtl9617c/patches-6.18/402-mtd-spinand-gsto.patch
+deleted file mode 100644
+index a4cebc91bb3d357b7af5cb9632b24bbbde23cc81..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/402-mtd-spinand-gsto.patch
++++ /dev/null
+@@ -1,216 +0,0 @@
+-From: Jon Lin <jon.lin@rock-chips.com>
+-Subject: [PATCH] mtd: spinand: add support for GSTO SPI NAND flashes
+-
+-Add SPI-NAND support for GSTO chips (GSS01GSAK1, GSS02GSAK1,
+-GSS01GSAX1, GSS02GSAX1) to the rtl9617c target kernel.
+-
+-Adapted from Rockchip / ImmortalWrt mediatek GSTO patch with:
+-- Fix GSS02GSAK1 OOB layout reference (64-byte OOB uses gss0xgsak1_ooblayout,
+-  not 128-byte gss0xgsax1_ooblayout).
+-- Set SPINAND_HAS_QE_BIT so Quad Output reads (1S_1S_4S) re-enable QE
+-  after spinand_reset_op() when rx-bus-width is 4.
+-- Handle 0b11 ECC status threshold alongside standard 0b00/0b01/0b10 codes
+-  so max-bitflips trigger UBI scrubbing instead of -EINVAL.
+-
+-Signed-off-by: Jon Lin <jon.lin@rock-chips.com>
+----
+- drivers/mtd/nand/spi/Makefile |   2 +-
+- drivers/mtd/nand/spi/core.c   |   1 +
+- drivers/mtd/nand/spi/gsto.c   | 161 ++++++++++++++++++++++++++++++++++
+- include/linux/mtd/spinand.h   |   1 +
+- 4 files changed, 164 insertions(+), 1 deletion(-)
+- create mode 100644 drivers/mtd/nand/spi/gsto.c
+-
+---- a/drivers/mtd/nand/spi/Makefile
+-+++ b/drivers/mtd/nand/spi/Makefile
+-@@ -1,5 +1,5 @@
+- # SPDX-License-Identifier: GPL-2.0
+- spinand-objs := core.o otp.o
+--spinand-objs += alliancememory.o ato.o esmt.o etron.o fmsh.o foresee.o gigadevice.o heyangtek.o
+-+spinand-objs += alliancememory.o ato.o esmt.o etron.o fmsh.o foresee.o gigadevice.o gsto.o heyangtek.o
+- spinand-objs += macronix.o micron.o paragon.o skyhigh.o toshiba.o winbond.o xtx.o
+- obj-$(CONFIG_MTD_SPI_NAND) += spinand.o
+---- a/drivers/mtd/nand/spi/core.c
+-+++ b/drivers/mtd/nand/spi/core.c
+-@@ -1251,6 +1251,7 @@ static const struct spinand_manufacturer
+- 	&fmsh_spinand_manufacturer,
+- 	&foresee_spinand_manufacturer,
+- 	&gigadevice_spinand_manufacturer,
+-+	&gsto_spinand_manufacturer,
+- 	&heyangtek_spinand_manufacturer,
+- 	&macronix_spinand_manufacturer,
+- 	&micron_spinand_manufacturer,
+---- /dev/null
+-+++ b/drivers/mtd/nand/spi/gsto.c
+-@@ -0,0 +1,161 @@
+-+// SPDX-License-Identifier: GPL-2.0
+-+/*
+-+ * Copyright (c) 2023 Rockchip Electronics Co., Ltd.
+-+ *
+-+ * Authors:
+-+ *	Dingqiang Lin <jon.lin@rock-chips.com>
+-+ */
+-+
+-+#include <linux/device.h>
+-+#include <linux/kernel.h>
+-+#include <linux/mtd/spinand.h>
+-+
+-+#define SPINAND_MFR_GSTO			0x52
+-+
+-+#define GSTO_STATUS_ECC_LIMIT_BITFLIPS		(3 << 4)
+-+
+-+static SPINAND_OP_VARIANTS(read_cache_variants,
+-+		SPINAND_PAGE_READ_FROM_CACHE_1S_4S_4S_OP(0, 2, NULL, 0, 0),
+-+		SPINAND_PAGE_READ_FROM_CACHE_1S_1S_4S_OP(0, 1, NULL, 0, 0),
+-+		SPINAND_PAGE_READ_FROM_CACHE_1S_2S_2S_OP(0, 1, NULL, 0, 0),
+-+		SPINAND_PAGE_READ_FROM_CACHE_1S_1S_2S_OP(0, 1, NULL, 0, 0),
+-+		SPINAND_PAGE_READ_FROM_CACHE_FAST_1S_1S_1S_OP(0, 1, NULL, 0, 0),
+-+		SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(0, 1, NULL, 0, 0));
+-+
+-+static SPINAND_OP_VARIANTS(write_cache_variants,
+-+		SPINAND_PROG_LOAD_1S_1S_4S_OP(true, 0, NULL, 0),
+-+		SPINAND_PROG_LOAD_1S_1S_1S_OP(true, 0, NULL, 0));
+-+
+-+static SPINAND_OP_VARIANTS(update_cache_variants,
+-+		SPINAND_PROG_LOAD_1S_1S_4S_OP(false, 0, NULL, 0),
+-+		SPINAND_PROG_LOAD_1S_1S_1S_OP(false, 0, NULL, 0));
+-+
+-+static int gss0xgsak1_ooblayout_ecc(struct mtd_info *mtd, int section,
+-+				    struct mtd_oob_region *region)
+-+{
+-+	if (section)
+-+		return -ERANGE;
+-+
+-+	region->offset = 32;
+-+	region->length = 32;
+-+
+-+	return 0;
+-+}
+-+
+-+static int gss0xgsak1_ooblayout_free(struct mtd_info *mtd, int section,
+-+				     struct mtd_oob_region *region)
+-+{
+-+	if (section)
+-+		return -ERANGE;
+-+
+-+	region->offset = 2;
+-+	region->length = 30;
+-+
+-+	return 0;
+-+}
+-+
+-+static const struct mtd_ooblayout_ops gss0xgsak1_ooblayout = {
+-+	.ecc = gss0xgsak1_ooblayout_ecc,
+-+	.free = gss0xgsak1_ooblayout_free,
+-+};
+-+
+-+static int gss0xgsax1_ooblayout_ecc(struct mtd_info *mtd, int section,
+-+				    struct mtd_oob_region *region)
+-+{
+-+	if (section)
+-+		return -ERANGE;
+-+
+-+	region->offset = 64;
+-+	region->length = 64;
+-+
+-+	return 0;
+-+}
+-+
+-+static int gss0xgsax1_ooblayout_free(struct mtd_info *mtd, int section,
+-+				     struct mtd_oob_region *region)
+-+{
+-+	if (section)
+-+		return -ERANGE;
+-+
+-+	region->offset = 2;
+-+	region->length = 62;
+-+
+-+	return 0;
+-+}
+-+
+-+static const struct mtd_ooblayout_ops gss0xgsax1_ooblayout = {
+-+	.ecc = gss0xgsax1_ooblayout_ecc,
+-+	.free = gss0xgsax1_ooblayout_free,
+-+};
+-+
+-+static int gsto_ecc_get_status(struct spinand_device *spinand, u8 status)
+-+{
+-+	struct nand_device *nand = spinand_to_nand(spinand);
+-+
+-+	switch (status & STATUS_ECC_MASK) {
+-+	case STATUS_ECC_NO_BITFLIPS:
+-+		return 0;
+-+
+-+	case STATUS_ECC_HAS_BITFLIPS:
+-+	case GSTO_STATUS_ECC_LIMIT_BITFLIPS:
+-+		return nanddev_get_ecc_conf(nand)->strength;
+-+
+-+	case STATUS_ECC_UNCOR_ERROR:
+-+		return -EBADMSG;
+-+
+-+	default:
+-+		break;
+-+	}
+-+
+-+	return -EINVAL;
+-+}
+-+
+-+static const struct spinand_info gsto_spinand_table[] = {
+-+	SPINAND_INFO("GSS01GSAK1",
+-+		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xBA, 0x13),
+-+		     NAND_MEMORG(1, 2048, 64, 64, 1024, 10, 1, 1, 1),
+-+		     NAND_ECCREQ(4, 512),
+-+		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+-+					      &write_cache_variants,
+-+					      &update_cache_variants),
+-+		     SPINAND_HAS_QE_BIT,
+-+		     SPINAND_ECCINFO(&gss0xgsak1_ooblayout, gsto_ecc_get_status)),
+-+	SPINAND_INFO("GSS02GSAK1",
+-+		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xBA, 0x23),
+-+		     NAND_MEMORG(1, 2048, 64, 64, 2048, 20, 1, 1, 1),
+-+		     NAND_ECCREQ(4, 512),
+-+		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+-+					      &write_cache_variants,
+-+					      &update_cache_variants),
+-+		     SPINAND_HAS_QE_BIT,
+-+		     SPINAND_ECCINFO(&gss0xgsak1_ooblayout, gsto_ecc_get_status)),
+-+	SPINAND_INFO("GSS02GSAX1",
+-+		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xCA, 0x23),
+-+		     NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1),
+-+		     NAND_ECCREQ(8, 512),
+-+		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+-+					      &write_cache_variants,
+-+					      &update_cache_variants),
+-+		     SPINAND_HAS_QE_BIT,
+-+		     SPINAND_ECCINFO(&gss0xgsax1_ooblayout, gsto_ecc_get_status)),
+-+	SPINAND_INFO("GSS01GSAX1",
+-+		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xCA, 0x13),
+-+		     NAND_MEMORG(1, 2048, 128, 64, 1024, 20, 1, 1, 1),
+-+		     NAND_ECCREQ(8, 512),
+-+		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+-+					      &write_cache_variants,
+-+					      &update_cache_variants),
+-+		     SPINAND_HAS_QE_BIT,
+-+		     SPINAND_ECCINFO(&gss0xgsax1_ooblayout, gsto_ecc_get_status)),
+-+};
+-+
+-+static const struct spinand_manufacturer_ops gsto_spinand_manuf_ops = {
+-+};
+-+
+-+const struct spinand_manufacturer gsto_spinand_manufacturer = {
+-+	.id = SPINAND_MFR_GSTO,
+-+	.name = "GSTO",
+-+	.chips = gsto_spinand_table,
+-+	.nchips = ARRAY_SIZE(gsto_spinand_table),
+-+	.ops = &gsto_spinand_manuf_ops,
+-+};
+---- a/include/linux/mtd/spinand.h
+-+++ b/include/linux/mtd/spinand.h
+-@@ -366,6 +366,7 @@ extern const struct spinand_manufacturer
+- extern const struct spinand_manufacturer fmsh_spinand_manufacturer;
+- extern const struct spinand_manufacturer foresee_spinand_manufacturer;
+- extern const struct spinand_manufacturer gigadevice_spinand_manufacturer;
+-+extern const struct spinand_manufacturer gsto_spinand_manufacturer;
+- extern const struct spinand_manufacturer heyangtek_spinand_manufacturer;
+- extern const struct spinand_manufacturer macronix_spinand_manufacturer;
+- extern const struct spinand_manufacturer micron_spinand_manufacturer;
+diff --git a/target/linux/rtl9617c/patches-6.18/402-spinand-device-support.patch b/target/linux/rtl9617c/patches-6.18/402-spinand-device-support.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..dbe2b4ec0ca6c4d010ed0abeced17accedacbc75
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/402-spinand-device-support.patch
+@@ -0,0 +1,252 @@
++Subject: [PATCH] spinand device support
++
++Consolidate independent changes; preserve original authors and sign-offs.
++
++310-mtd-xtx.patch
++From: crysister <37686966+crysister@users.noreply.github.com>
++Subject: [PATCH] mtd: spinand: xtx: add support for XT26G02C SPI NAND
++
++Add the XTX XT26G02C (2 Gbit, 2048+128 page, 8-bit/512B ECC) SPI NAND
++flash device ID entry used on RTL9617C boards.
++
++Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
++---
++
++402-mtd-spinand-gsto.patch
++From: Jon Lin <jon.lin@rock-chips.com>
++Subject: [PATCH] mtd: spinand: add support for GSTO SPI NAND flashes
++
++Add SPI-NAND support for GSTO chips (GSS01GSAK1, GSS02GSAK1,
++GSS01GSAX1, GSS02GSAX1) to the rtl9617c target kernel.
++
++Adapted from Rockchip / ImmortalWrt mediatek GSTO patch with:
++- Fix GSS02GSAK1 OOB layout reference (64-byte OOB uses gss0xgsak1_ooblayout,
++  not 128-byte gss0xgsax1_ooblayout).
++- Set SPINAND_HAS_QE_BIT so Quad Output reads (1S_1S_4S) re-enable QE
++  after spinand_reset_op() when rx-bus-width is 4.
++- Handle 0b11 ECC status threshold alongside standard 0b00/0b01/0b10 codes
++  so max-bitflips trigger UBI scrubbing instead of -EINVAL.
++
++Signed-off-by: Jon Lin <jon.lin@rock-chips.com>
++---
++ drivers/mtd/nand/spi/Makefile |   2 +-
++ drivers/mtd/nand/spi/core.c   |   1 +
++ drivers/mtd/nand/spi/gsto.c   | 161 ++++++++++++++++++++++++++++++++++
++ include/linux/mtd/spinand.h   |   1 +
++ 4 files changed, 164 insertions(+), 1 deletion(-)
++ create mode 100644 drivers/mtd/nand/spi/gsto.c
++
++diff --git a/drivers/mtd/nand/spi/xtx.c b/drivers/mtd/nand/spi/xtx.c
++index 5915b37b4..5c40f024c 100644
++--- a/drivers/mtd/nand/spi/xtx.c
+++++ b/drivers/mtd/nand/spi/xtx.c
++@@ -209,6 +209,16 @@ static const struct spinand_info xtx_spinand_table[] = {
++ 		     0,
++ 		     SPINAND_ECCINFO(&xt26xxxd_ooblayout,
++ 				     xt26xxxd_ecc_get_status)),
+++	SPINAND_INFO("XT26G02C",
+++		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_ADDR, 0x12),
+++		     NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1),
+++		     NAND_ECCREQ(8, 512),
+++		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+++					      &write_cache_variants,
+++					      &update_cache_variants),
+++		     0,
+++		     SPINAND_ECCINFO(&xt26xxxd_ooblayout,
+++				     xt26xxxd_ecc_get_status)),
++ 	SPINAND_INFO("XT26G12D",
++ 		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_ADDR, 0x35),
++ 		     NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1),
++--- a/drivers/mtd/nand/spi/Makefile
+++++ b/drivers/mtd/nand/spi/Makefile
++@@ -1,5 +1,5 @@
++ # SPDX-License-Identifier: GPL-2.0
++ spinand-objs := core.o otp.o
++-spinand-objs += alliancememory.o ato.o esmt.o etron.o fmsh.o foresee.o gigadevice.o heyangtek.o
+++spinand-objs += alliancememory.o ato.o esmt.o etron.o fmsh.o foresee.o gigadevice.o gsto.o heyangtek.o
++ spinand-objs += macronix.o micron.o paragon.o skyhigh.o toshiba.o winbond.o xtx.o
++ obj-$(CONFIG_MTD_SPI_NAND) += spinand.o
++--- a/drivers/mtd/nand/spi/core.c
+++++ b/drivers/mtd/nand/spi/core.c
++@@ -1251,6 +1251,7 @@ static const struct spinand_manufacturer
++ 	&fmsh_spinand_manufacturer,
++ 	&foresee_spinand_manufacturer,
++ 	&gigadevice_spinand_manufacturer,
+++	&gsto_spinand_manufacturer,
++ 	&heyangtek_spinand_manufacturer,
++ 	&macronix_spinand_manufacturer,
++ 	&micron_spinand_manufacturer,
++--- /dev/null
+++++ b/drivers/mtd/nand/spi/gsto.c
++@@ -0,0 +1,161 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * Copyright (c) 2023 Rockchip Electronics Co., Ltd.
+++ *
+++ * Authors:
+++ *	Dingqiang Lin <jon.lin@rock-chips.com>
+++ */
+++
+++#include <linux/device.h>
+++#include <linux/kernel.h>
+++#include <linux/mtd/spinand.h>
+++
+++#define SPINAND_MFR_GSTO			0x52
+++
+++#define GSTO_STATUS_ECC_LIMIT_BITFLIPS		(3 << 4)
+++
+++static SPINAND_OP_VARIANTS(read_cache_variants,
+++		SPINAND_PAGE_READ_FROM_CACHE_1S_4S_4S_OP(0, 2, NULL, 0, 0),
+++		SPINAND_PAGE_READ_FROM_CACHE_1S_1S_4S_OP(0, 1, NULL, 0, 0),
+++		SPINAND_PAGE_READ_FROM_CACHE_1S_2S_2S_OP(0, 1, NULL, 0, 0),
+++		SPINAND_PAGE_READ_FROM_CACHE_1S_1S_2S_OP(0, 1, NULL, 0, 0),
+++		SPINAND_PAGE_READ_FROM_CACHE_FAST_1S_1S_1S_OP(0, 1, NULL, 0, 0),
+++		SPINAND_PAGE_READ_FROM_CACHE_1S_1S_1S_OP(0, 1, NULL, 0, 0));
+++
+++static SPINAND_OP_VARIANTS(write_cache_variants,
+++		SPINAND_PROG_LOAD_1S_1S_4S_OP(true, 0, NULL, 0),
+++		SPINAND_PROG_LOAD_1S_1S_1S_OP(true, 0, NULL, 0));
+++
+++static SPINAND_OP_VARIANTS(update_cache_variants,
+++		SPINAND_PROG_LOAD_1S_1S_4S_OP(false, 0, NULL, 0),
+++		SPINAND_PROG_LOAD_1S_1S_1S_OP(false, 0, NULL, 0));
+++
+++static int gss0xgsak1_ooblayout_ecc(struct mtd_info *mtd, int section,
+++				    struct mtd_oob_region *region)
+++{
+++	if (section)
+++		return -ERANGE;
+++
+++	region->offset = 32;
+++	region->length = 32;
+++
+++	return 0;
+++}
+++
+++static int gss0xgsak1_ooblayout_free(struct mtd_info *mtd, int section,
+++				     struct mtd_oob_region *region)
+++{
+++	if (section)
+++		return -ERANGE;
+++
+++	region->offset = 2;
+++	region->length = 30;
+++
+++	return 0;
+++}
+++
+++static const struct mtd_ooblayout_ops gss0xgsak1_ooblayout = {
+++	.ecc = gss0xgsak1_ooblayout_ecc,
+++	.free = gss0xgsak1_ooblayout_free,
+++};
+++
+++static int gss0xgsax1_ooblayout_ecc(struct mtd_info *mtd, int section,
+++				    struct mtd_oob_region *region)
+++{
+++	if (section)
+++		return -ERANGE;
+++
+++	region->offset = 64;
+++	region->length = 64;
+++
+++	return 0;
+++}
+++
+++static int gss0xgsax1_ooblayout_free(struct mtd_info *mtd, int section,
+++				     struct mtd_oob_region *region)
+++{
+++	if (section)
+++		return -ERANGE;
+++
+++	region->offset = 2;
+++	region->length = 62;
+++
+++	return 0;
+++}
+++
+++static const struct mtd_ooblayout_ops gss0xgsax1_ooblayout = {
+++	.ecc = gss0xgsax1_ooblayout_ecc,
+++	.free = gss0xgsax1_ooblayout_free,
+++};
+++
+++static int gsto_ecc_get_status(struct spinand_device *spinand, u8 status)
+++{
+++	struct nand_device *nand = spinand_to_nand(spinand);
+++
+++	switch (status & STATUS_ECC_MASK) {
+++	case STATUS_ECC_NO_BITFLIPS:
+++		return 0;
+++
+++	case STATUS_ECC_HAS_BITFLIPS:
+++	case GSTO_STATUS_ECC_LIMIT_BITFLIPS:
+++		return nanddev_get_ecc_conf(nand)->strength;
+++
+++	case STATUS_ECC_UNCOR_ERROR:
+++		return -EBADMSG;
+++
+++	default:
+++		break;
+++	}
+++
+++	return -EINVAL;
+++}
+++
+++static const struct spinand_info gsto_spinand_table[] = {
+++	SPINAND_INFO("GSS01GSAK1",
+++		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xBA, 0x13),
+++		     NAND_MEMORG(1, 2048, 64, 64, 1024, 10, 1, 1, 1),
+++		     NAND_ECCREQ(4, 512),
+++		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+++					      &write_cache_variants,
+++					      &update_cache_variants),
+++		     SPINAND_HAS_QE_BIT,
+++		     SPINAND_ECCINFO(&gss0xgsak1_ooblayout, gsto_ecc_get_status)),
+++	SPINAND_INFO("GSS02GSAK1",
+++		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xBA, 0x23),
+++		     NAND_MEMORG(1, 2048, 64, 64, 2048, 20, 1, 1, 1),
+++		     NAND_ECCREQ(4, 512),
+++		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+++					      &write_cache_variants,
+++					      &update_cache_variants),
+++		     SPINAND_HAS_QE_BIT,
+++		     SPINAND_ECCINFO(&gss0xgsak1_ooblayout, gsto_ecc_get_status)),
+++	SPINAND_INFO("GSS02GSAX1",
+++		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xCA, 0x23),
+++		     NAND_MEMORG(1, 2048, 128, 64, 2048, 40, 1, 1, 1),
+++		     NAND_ECCREQ(8, 512),
+++		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+++					      &write_cache_variants,
+++					      &update_cache_variants),
+++		     SPINAND_HAS_QE_BIT,
+++		     SPINAND_ECCINFO(&gss0xgsax1_ooblayout, gsto_ecc_get_status)),
+++	SPINAND_INFO("GSS01GSAX1",
+++		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xCA, 0x13),
+++		     NAND_MEMORG(1, 2048, 128, 64, 1024, 20, 1, 1, 1),
+++		     NAND_ECCREQ(8, 512),
+++		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
+++					      &write_cache_variants,
+++					      &update_cache_variants),
+++		     SPINAND_HAS_QE_BIT,
+++		     SPINAND_ECCINFO(&gss0xgsax1_ooblayout, gsto_ecc_get_status)),
+++};
+++
+++static const struct spinand_manufacturer_ops gsto_spinand_manuf_ops = {
+++};
+++
+++const struct spinand_manufacturer gsto_spinand_manufacturer = {
+++	.id = SPINAND_MFR_GSTO,
+++	.name = "GSTO",
+++	.chips = gsto_spinand_table,
+++	.nchips = ARRAY_SIZE(gsto_spinand_table),
+++	.ops = &gsto_spinand_manuf_ops,
+++};
++--- a/include/linux/mtd/spinand.h
+++++ b/include/linux/mtd/spinand.h
++@@ -366,6 +366,7 @@ extern const struct spinand_manufacturer
++ extern const struct spinand_manufacturer fmsh_spinand_manufacturer;
++ extern const struct spinand_manufacturer foresee_spinand_manufacturer;
++ extern const struct spinand_manufacturer gigadevice_spinand_manufacturer;
+++extern const struct spinand_manufacturer gsto_spinand_manufacturer;
++ extern const struct spinand_manufacturer heyangtek_spinand_manufacturer;
++ extern const struct spinand_manufacturer macronix_spinand_manufacturer;
++ extern const struct spinand_manufacturer micron_spinand_manufacturer;
+diff --git a/target/linux/rtl9617c/patches-6.18/650-netfilter-flowtable-offload-pppoe.patch b/target/linux/rtl9617c/patches-6.18/650-netfilter-flowtable-offload-pppoe.patch
+deleted file mode 100644
+index fe1ec3e67c0cd54893d06e5a24eeeec3141dc23c..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/650-netfilter-flowtable-offload-pppoe.patch
++++ /dev/null
+@@ -1,81 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] netfilter: flowtable: add PPPoE hardware offload support
+-
+-Allow PPPoE flows to be pushed to hardware offload, required by the
+-RTL9617C hardware flow offload path.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/include/net/flow_offload.h b/include/net/flow_offload.h
+-index 596ab9791..892642c28 100644
+---- a/include/net/flow_offload.h
+-+++ b/include/net/flow_offload.h
+-@@ -326,6 +326,7 @@ struct flow_action_entry {
+- 		} gate;
+- 		struct {				/* FLOW_ACTION_PPPOE_PUSH */
+- 			u16		sid;
+-+			u16		mtu;
+- 		} pppoe;
+- 	};
+- 	struct flow_action_cookie *user_cookie; /* user defined action cookie */
+-diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
+-index 33b7b9333..455da9734 100644
+---- a/include/net/netfilter/nf_flow_table.h
+-+++ b/include/net/netfilter/nf_flow_table.h
+-@@ -25,6 +25,7 @@ struct nf_flow_key {
+- 	struct flow_dissector_key_basic			basic;
+- 	struct flow_dissector_key_vlan			vlan;
+- 	struct flow_dissector_key_vlan			cvlan;
+-+	struct flow_dissector_key_pppoe			pppoe;
+- 	union {
+- 		struct flow_dissector_key_ipv4_addrs	ipv4;
+- 		struct flow_dissector_key_ipv6_addrs	ipv6;
+-diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+-index 8e3edc7c3..fbb8e3954 100644
+---- a/net/netfilter/nf_flow_table_offload.c
+-+++ b/net/netfilter/nf_flow_table_offload.c
+-@@ -4,6 +4,7 @@
+- #include <linux/netfilter.h>
+- #include <linux/rhashtable.h>
+- #include <linux/netdevice.h>
+-+#include <linux/ppp_defs.h>
+- #include <linux/tc_act/tc_csum.h>
+- #include <net/flow_offload.h>
+- #include <net/netfilter/nf_flow_table.h>
+-@@ -97,6 +98,7 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
+- 	struct nf_flow_key *key = &match->key;
+- 	struct ip_tunnel_info *tun_info;
+- 	bool vlan_encap = false;
+-+	int i;
+- 
+- 	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_META, meta);
+- 	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_CONTROL, control);
+-@@ -164,6 +166,20 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
+- 	default:
+- 		return -EOPNOTSUPP;
+- 	}
+-+	for (i = 0; i < tuple->encap_num; i++) {
+-+		if (tuple->encap[i].proto != htons(ETH_P_PPP_SES))
+-+			continue;
+-+		NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_PPPOE, pppoe);
+-+		key->pppoe.session_id = htons(tuple->encap[i].id);
+-+		key->pppoe.ppp_proto = htons(tuple->l3proto == AF_INET ?
+-+					    PPP_IP : PPP_IPV6);
+-+		key->pppoe.type = htons(ETH_P_PPP_SES);
+-+		mask->pppoe.session_id = 0xffff;
+-+		mask->pppoe.ppp_proto = 0xffff;
+-+		mask->pppoe.type = 0xffff;
+-+		key->basic.n_proto = htons(ETH_P_PPP_SES);
+-+		match->dissector.used_keys |= BIT_ULL(FLOW_DISSECTOR_KEY_PPPOE);
+-+	}
+- 	mask->control.addr_type = 0xffff;
+- 	match->dissector.used_keys |= BIT_ULL(key->control.addr_type);
+- 	mask->basic.n_proto = 0xffff;
+-@@ -726,6 +742,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
+- 		case htons(ETH_P_PPP_SES):
+- 			entry->id = FLOW_ACTION_PPPOE_PUSH;
+- 			entry->pppoe.sid = other_tuple->encap[i].id;
+-+			entry->pppoe.mtu = tuple->mtu;
+- 			break;
+- 		case htons(ETH_P_8021Q):
+- 			entry->id = FLOW_ACTION_VLAN_PUSH;
+diff --git a/target/linux/rtl9617c/patches-6.18/650-netfilter-flowtable-pppoe-teardown.patch b/target/linux/rtl9617c/patches-6.18/650-netfilter-flowtable-pppoe-teardown.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ae17ac9fda33d9b32928e2fd521b30593540fa1
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/650-netfilter-flowtable-pppoe-teardown.patch
+@@ -0,0 +1,143 @@
++Subject: [PATCH] netfilter flowtable pppoe teardown
++
++Consolidate independent changes; preserve original authors and sign-offs.
++
++650-netfilter-flowtable-offload-pppoe.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] netfilter: flowtable: add PPPoE hardware offload support
++
++Allow PPPoE flows to be pushed to hardware offload, required by the
++RTL9617C hardware flow offload path.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++652-netfilter-flowtable-teardown.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] netfilter: flowtable: tear down flows bound to a netdevice
++
++Also tear down route type flows whose dst cache or direct xmit
++output device matches a device being unregistered or disappearing.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++diff --git a/include/net/flow_offload.h b/include/net/flow_offload.h
++index 596ab9791..892642c28 100644
++--- a/include/net/flow_offload.h
+++++ b/include/net/flow_offload.h
++@@ -328,6 +328,7 @@ struct flow_action_entry {
++ 		} gate;
++ 		struct {				/* FLOW_ACTION_PPPOE_PUSH */
++ 			u16		sid;
+++			u16		mtu;
++ 		} pppoe;
++ 	};
++ 	struct flow_action_cookie *user_cookie; /* user defined action cookie */
++diff --git a/include/net/netfilter/nf_flow_table.h b/include/net/netfilter/nf_flow_table.h
++index 33b7b9333..455da9734 100644
++--- a/include/net/netfilter/nf_flow_table.h
+++++ b/include/net/netfilter/nf_flow_table.h
++@@ -25,6 +25,7 @@ struct nf_flow_key {
++ 	struct flow_dissector_key_basic			basic;
++ 	struct flow_dissector_key_vlan			vlan;
++ 	struct flow_dissector_key_vlan			cvlan;
+++	struct flow_dissector_key_pppoe			pppoe;
++ 	union {
++ 		struct flow_dissector_key_ipv4_addrs	ipv4;
++ 		struct flow_dissector_key_ipv6_addrs	ipv6;
++diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
++index 8e3edc7c3..fbb8e3954 100644
++--- a/net/netfilter/nf_flow_table_offload.c
+++++ b/net/netfilter/nf_flow_table_offload.c
++@@ -4,6 +4,7 @@
++ #include <linux/netfilter.h>
++ #include <linux/rhashtable.h>
++ #include <linux/netdevice.h>
+++#include <linux/ppp_defs.h>
++ #include <linux/tc_act/tc_csum.h>
++ #include <net/flow_offload.h>
++ #include <net/netfilter/nf_flow_table.h>
++@@ -97,6 +98,7 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
++ 	struct nf_flow_key *key = &match->key;
++ 	struct ip_tunnel_info *tun_info;
++ 	bool vlan_encap = false;
+++	int i;
++ 
++ 	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_META, meta);
++ 	NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_CONTROL, control);
++@@ -169,6 +171,20 @@ static int nf_flow_rule_match(struct nf_flow_match *match,
++ 	default:
++ 		return -EOPNOTSUPP;
++ 	}
+++	for (i = 0; i < tuple->encap_num; i++) {
+++		if (tuple->encap[i].proto != htons(ETH_P_PPP_SES))
+++			continue;
+++		NF_FLOW_DISSECTOR(match, FLOW_DISSECTOR_KEY_PPPOE, pppoe);
+++		key->pppoe.session_id = htons(tuple->encap[i].id);
+++		key->pppoe.ppp_proto = htons(tuple->l3proto == AF_INET ?
+++					    PPP_IP : PPP_IPV6);
+++		key->pppoe.type = htons(ETH_P_PPP_SES);
+++		mask->pppoe.session_id = 0xffff;
+++		mask->pppoe.ppp_proto = 0xffff;
+++		mask->pppoe.type = 0xffff;
+++		key->basic.n_proto = htons(ETH_P_PPP_SES);
+++		match->dissector.used_keys |= BIT_ULL(FLOW_DISSECTOR_KEY_PPPOE);
+++	}
++ 	mask->control.addr_type = 0xffff;
++ 	match->dissector.used_keys |= BIT_ULL(key->control.addr_type);
++ 	mask->basic.n_proto = 0xffff;
++@@ -742,6 +758,7 @@ nf_flow_rule_route_common(struct net *net, const struct flow_offload *flow,
++ 		case htons(ETH_P_PPP_SES):
++ 			entry->id = FLOW_ACTION_PPPOE_PUSH;
++ 			entry->pppoe.sid = other_tuple->encap[i].id;
+++			entry->pppoe.mtu = tuple->mtu;
++ 			break;
++ 		case htons(ETH_P_8021Q):
++ 			entry->id = FLOW_ACTION_VLAN_PUSH;
++diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
++index 49fdba34c..6e797d605 100644
++--- a/net/netfilter/nf_flow_table_core.c
+++++ b/net/netfilter/nf_flow_table_core.c
++@@ -767,6 +767,21 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
++ }
++ EXPORT_SYMBOL_GPL(nf_flow_table_init);
++ 
+++static bool nf_flow_tuple_uses_dev(const struct flow_offload_tuple *tuple,
+++				   const struct net_device *dev)
+++{
+++	switch (tuple->xmit_type) {
+++	case FLOW_OFFLOAD_XMIT_NEIGH:
+++	case FLOW_OFFLOAD_XMIT_XFRM:
+++		return tuple->dst_cache && tuple->dst_cache->dev == dev;
+++	case FLOW_OFFLOAD_XMIT_DIRECT:
+++		return tuple->out.ifidx == dev->ifindex ||
+++		       tuple->out.hw_ifidx == dev->ifindex;
+++	default:
+++		return false;
+++	}
+++}
+++
++ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
++ 				     struct flow_offload *flow, void *data)
++ {
++@@ -779,7 +794,10 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
++ 
++ 	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
++ 	    (flow->tuplehash[0].tuple.iifidx == dev->ifindex ||
++-	     flow->tuplehash[1].tuple.iifidx == dev->ifindex))
+++	     flow->tuplehash[1].tuple.iifidx == dev->ifindex ||
+++	     (flow->type == NF_FLOW_OFFLOAD_ROUTE &&
+++	      (nf_flow_tuple_uses_dev(&flow->tuplehash[0].tuple, dev) ||
+++	       nf_flow_tuple_uses_dev(&flow->tuplehash[1].tuple, dev)))))
++ 		flow_offload_teardown(flow);
++ }
++ 
++@@ -868,7 +886,8 @@ static int nf_flow_table_netdev_event(struct notifier_block *this,
++ {
++ 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
++ 
++-	if (event != NETDEV_DOWN)
+++	if (event != NETDEV_DOWN && event != NETDEV_CHANGEMTU &&
+++	    (event != NETDEV_CHANGE || netif_carrier_ok(dev)))
++ 		return NOTIFY_DONE;
++ 
++ 	nf_flow_table_cleanup(dev);
+diff --git a/target/linux/rtl9617c/patches-6.18/652-netfilter-flowtable-teardown.patch b/target/linux/rtl9617c/patches-6.18/652-netfilter-flowtable-teardown.patch
+deleted file mode 100644
+index 2329335b5824bcf08cc9c32b3ad033e345b568a3..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/652-netfilter-flowtable-teardown.patch
++++ /dev/null
+@@ -1,56 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] netfilter: flowtable: tear down flows bound to a netdevice
+-
+-Also tear down route type flows whose dst cache or direct xmit
+-output device matches a device being unregistered or disappearing.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/net/netfilter/nf_flow_table_core.c b/net/netfilter/nf_flow_table_core.c
+-index 49fdba34c..6e797d605 100644
+---- a/net/netfilter/nf_flow_table_core.c
+-+++ b/net/netfilter/nf_flow_table_core.c
+-@@ -722,6 +722,21 @@ int nf_flow_table_init(struct nf_flowtable *flowtable)
+- }
+- EXPORT_SYMBOL_GPL(nf_flow_table_init);
+- 
+-+static bool nf_flow_tuple_uses_dev(const struct flow_offload_tuple *tuple,
+-+				   const struct net_device *dev)
+-+{
+-+	switch (tuple->xmit_type) {
+-+	case FLOW_OFFLOAD_XMIT_NEIGH:
+-+	case FLOW_OFFLOAD_XMIT_XFRM:
+-+		return tuple->dst_cache && tuple->dst_cache->dev == dev;
+-+	case FLOW_OFFLOAD_XMIT_DIRECT:
+-+		return tuple->out.ifidx == dev->ifindex ||
+-+		       tuple->out.hw_ifidx == dev->ifindex;
+-+	default:
+-+		return false;
+-+	}
+-+}
+-+
+- static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+- 				     struct flow_offload *flow, void *data)
+- {
+-@@ -734,7 +749,10 @@ static void nf_flow_table_do_cleanup(struct nf_flowtable *flow_table,
+- 
+- 	if (net_eq(nf_ct_net(flow->ct), dev_net(dev)) &&
+- 	    (flow->tuplehash[0].tuple.iifidx == dev->ifindex ||
+--	     flow->tuplehash[1].tuple.iifidx == dev->ifindex))
+-+	     flow->tuplehash[1].tuple.iifidx == dev->ifindex ||
+-+	     (flow->type == NF_FLOW_OFFLOAD_ROUTE &&
+-+	      (nf_flow_tuple_uses_dev(&flow->tuplehash[0].tuple, dev) ||
+-+	       nf_flow_tuple_uses_dev(&flow->tuplehash[1].tuple, dev)))))
+- 		flow_offload_teardown(flow);
+- }
+- 
+-@@ -823,7 +841,8 @@ static int nf_flow_table_netdev_event(struct notifier_block *this,
+- {
+- 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
+- 
+--	if (event != NETDEV_DOWN)
+-+	if (event != NETDEV_DOWN && event != NETDEV_CHANGEMTU &&
+-+	    (event != NETDEV_CHANGE || netif_carrier_ok(dev)))
+- 		return NOTIFY_DONE;
+- 
+- 	nf_flow_table_cleanup(dev);
+diff --git a/target/linux/rtl9617c/patches-6.18/654-netfilter-flowtable-offload-l2tp-pptp.patch b/target/linux/rtl9617c/patches-6.18/654-netfilter-flowtable-offload-l2tp-pptp.patch
+index 65ff9d0c0ade8897a3d4f864259bf738fa8efa34..697230d4844b437d811864c4558da0be600e8e7d 100644
+--- a/target/linux/rtl9617c/patches-6.18/654-netfilter-flowtable-offload-l2tp-pptp.patch
++++ b/target/linux/rtl9617c/patches-6.18/654-netfilter-flowtable-offload-l2tp-pptp.patch
+@@ -50,7 +50,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  
+  #include <linux/uaccess.h>
+  
+-@@ -608,9 +614,97 @@
++@@ -608,9 +614,98 @@
+  	return err;
+  }
+  
+@@ -83,6 +83,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+ +
+ +	dev = rt->dst.dev;
+ +	if (!dev || dev == ctx->dev || (dev->flags & IFF_LOOPBACK) ||
+++	    !net_eq(dev_net(dev), dev_net(ctx->dev)) ||
+ +	    dst_xfrm(&rt->dst)) {
+ +		ip_rt_put(rt);
+ +		return -EOPNOTSUPP;
+@@ -287,7 +288,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  
+  #include <asm/byteorder.h>
+  #include <linux/atomic.h>
+-@@ -123,8 +130,140 @@
++@@ -123,8 +130,141 @@
+  
+  static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
+  
+@@ -361,6 +362,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+ +	dst = &rt->dst;
+ +	dev = dst->dev;
+ +	if (!dev || dev == ctx->dev || (dev->flags & IFF_LOOPBACK) ||
+++	    !net_eq(dev_net(dev), dev_net(ctx->dev)) ||
+ +	    dst_xfrm(dst)) {
+ +		dst_release(dst);
+ +		goto out_put;
+diff --git a/target/linux/rtl9617c/patches-6.18/655-netfilter-flowtable-work-lifetime.patch b/target/linux/rtl9617c/patches-6.18/655-netfilter-flowtable-work-lifetime.patch
+index ef321cf789f3601a41fd325f23208c47198c7296..5af6e1240b399a035e2a48ccdaedb916c68e5d46 100644
+--- a/target/linux/rtl9617c/patches-6.18/655-netfilter-flowtable-work-lifetime.patch
++++ b/target/linux/rtl9617c/patches-6.18/655-netfilter-flowtable-work-lifetime.patch
+@@ -22,17 +22,18 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+ ---
+ --- a/net/netfilter/nf_flow_table_core.c
+ +++ b/net/netfilter/nf_flow_table_core.c
+-@@ -375,7 +375,8 @@ void flow_offload_refresh(struct nf_flow
++@@ -375,7 +375,9 @@ void flow_offload_refresh(struct nf_flow
+  		return;
+  
+  	if (likely(!nf_flowtable_hw_offload(flow_table)) ||
+ -	    test_bit(NF_FLOW_CLOSING, &flow->flags))
+ +	    test_bit(NF_FLOW_CLOSING, &flow->flags) ||
+-+	    test_bit(NF_FLOW_HW_DYING, &flow->flags))
+++	    test_bit(NF_FLOW_HW_DYING, &flow->flags) ||
+++	    test_bit(NF_FLOW_TEARDOWN, &flow->flags))
+  		return;
+  
+  	nf_flow_offload_add(flow_table, flow);
+-@@ -608,7 +609,8 @@ static void nf_flow_offload_gc_step(stru
++@@ -608,7 +610,8 @@ static void nf_flow_offload_gc_step(stru
+  {
+  	bool teardown;
+  
+@@ -42,7 +43,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  		return;
+  
+  	teardown = test_bit(NF_FLOW_TEARDOWN, &flow->flags);
+-@@ -628,16 +630,24 @@ static void nf_flow_offload_gc_step(stru
++@@ -628,16 +631,24 @@ static void nf_flow_offload_gc_step(stru
+  		if (test_bit(NF_FLOW_HW, &flow->flags)) {
+  			if (!test_bit(NF_FLOW_HW_DYING, &flow->flags))
+  				nf_flow_offload_del(flow_table, flow);
+@@ -85,12 +86,14 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  
+  	kfree(offload);
+  }
+-@@ -1229,9 +1232,15 @@ nf_flow_offload_work_alloc(struct nf_flo
++@@ -1229,9 +1232,17 @@ nf_flow_offload_work_alloc(struct nf_flo
+  	if (test_and_set_bit(NF_FLOW_PENDING, &flow->flags))
+  		return NULL;
+  
+ +	/* Recheck after acquiring ownership: hardware deletion is terminal. */
+-+	if (test_bit(NF_FLOW_HW_DYING, &flow->flags)) {
+++	if (test_bit(NF_FLOW_HW_DYING, &flow->flags) ||
+++	    (cmd != FLOW_CLS_DESTROY &&
+++	     test_bit(NF_FLOW_TEARDOWN, &flow->flags))) {
+ +		clear_bit_unlock(NF_FLOW_PENDING, &flow->flags);
+ +		return NULL;
+ +	}
+diff --git a/target/linux/rtl9617c/patches-6.18/656-netfilter-flowtable-offload-dslite-6rd.patch b/target/linux/rtl9617c/patches-6.18/656-netfilter-flowtable-offload-dslite-6rd.patch
+index 71de1a757a9bc43ce623d13a7e6ff355fadc41c0..bb4a316e7619d57c9ec158359a101b87a61e48d1 100644
+--- a/target/linux/rtl9617c/patches-6.18/656-netfilter-flowtable-offload-dslite-6rd.patch
++++ b/target/linux/rtl9617c/patches-6.18/656-netfilter-flowtable-offload-dslite-6rd.patch
+@@ -95,7 +95,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  #include <net/addrconf.h>
+  #include <net/ip6_tunnel.h>
+  #include <net/xfrm.h>
+-@@ -2002,6 +2004,87 @@
++@@ -2002,6 +2004,88 @@
+  }
+  EXPORT_SYMBOL_GPL(ip6_tnl_encap_setup);
+  
+@@ -134,6 +134,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+ +
+ +	outdev = dst->dev;
+ +	if (!outdev || outdev == ctx->dev || (outdev->flags & IFF_LOOPBACK) ||
+++	    !net_eq(dev_net(outdev), dev_net(ctx->dev)) ||
+ +	    dst_xfrm(dst)) {
+ +		dst_release(dst);
+ +		return -EOPNOTSUPP;
+@@ -183,7 +184,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  static const struct net_device_ops ip6_tnl_netdev_ops = {
+  	.ndo_init	= ip6_tnl_dev_init,
+  	.ndo_uninit	= ip6_tnl_dev_uninit,
+-@@ -2010,6 +2093,7 @@
++@@ -2010,6 +2094,7 @@
+  	.ndo_change_mtu = ip6_tnl_change_mtu,
+  	.ndo_get_stats64 = dev_get_tstats64,
+  	.ndo_get_iflink = ip6_tnl_get_iflink,
+@@ -210,7 +211,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  #include <net/udp.h>
+  #include <net/icmp.h>
+  #include <net/ip_tunnels.h>
+-@@ -1391,6 +1394,86 @@
++@@ -1391,6 +1394,87 @@
+  	}
+  }
+  
+@@ -246,6 +247,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+ +
+ +	outdev = rt->dst.dev;
+ +	if (!outdev || outdev == ctx->dev || (outdev->flags & IFF_LOOPBACK) ||
+++	    !net_eq(dev_net(outdev), dev_net(ctx->dev)) ||
+ +	    dst_xfrm(&rt->dst)) {
+ +		ip_rt_put(rt);
+ +		return -EOPNOTSUPP;
+@@ -297,7 +299,7 @@ Signed-off-by: lyq1996 <lyq123233@163.com>
+  static const struct net_device_ops ipip6_netdev_ops = {
+  	.ndo_init	= ipip6_tunnel_init,
+  	.ndo_uninit	= ipip6_tunnel_uninit,
+-@@ -1398,6 +1481,7 @@
++@@ -1398,6 +1482,7 @@
+  	.ndo_siocdevprivate = ipip6_tunnel_siocdevprivate,
+  	.ndo_get_iflink = ip_tunnel_get_iflink,
+  	.ndo_tunnel_ctl = ipip6_tunnel_ctl,
+diff --git a/target/linux/rtl9617c/patches-6.18/657-netfilter-flowtable-trim-l2-padding.patch b/target/linux/rtl9617c/patches-6.18/657-netfilter-flowtable-trim-l2-padding.patch
+index 73ac01d81ba72d3a0472fe4bf122bf326ed45ed7..8e5f845d915b1f0e1ea82936d7205a0c9a0709e0 100644
+--- a/target/linux/rtl9617c/patches-6.18/657-netfilter-flowtable-trim-l2-padding.patch
++++ b/target/linux/rtl9617c/patches-6.18/657-netfilter-flowtable-trim-l2-padding.patch
+@@ -47,7 +47,7 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+ +	unsigned int len = ntohs(iph->tot_len);
+ +
+ +	if (!len && skb_is_gso(skb) && skb_is_gso_tcp(skb))
+-+		return skb->len - skb_network_offset(skb) - offset;
+++		return skb->len - offset;
+ +
+ +	return len;
+ +}
+@@ -64,19 +64,21 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+  	struct iphdr *iph;
+  
+  	dir = tuplehash->tuple.dir;
+-@@ -395,6 +408,11 @@ static int nf_flow_offload_forward(struc
++@@ -395,6 +408,13 @@ static int nf_flow_offload_forward(struc
+  
+  	iph = (struct iphdr *)(skb_network_header(skb) + ctx->offset);
+  	thoff = (iph->ihl * 4) + ctx->offset;
+++	if (unlikely(skb_network_offset(skb) || skb->len < ctx->offset))
+++		return 0;
+ +	ip_len = nf_flow_ip_len(skb, iph, ctx->offset);
+-+	if (unlikely(ip_len + ctx->offset < thoff + ctx->hdrsize ||
+-+		     skb->len < ip_len + ctx->offset))
+++	if (unlikely(ip_len < thoff - ctx->offset + ctx->hdrsize ||
+++		     ip_len > skb->len - ctx->offset))
+ +		return 0;
+ +
+  	if (nf_flow_state_check(flow, iph->protocol, skb, thoff))
+  		return 0;
+  
+-@@ -411,6 +429,9 @@ static int nf_flow_offload_forward(struc
++@@ -411,6 +431,9 @@ static int nf_flow_offload_forward(struc
+  	nf_flow_encap_pop(skb, tuplehash);
+  	thoff -= ctx->offset;
+  
+@@ -86,7 +88,7 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+  	iph = ip_hdr(skb);
+  	nf_flow_nat_ip(flow, skb, thoff, dir, iph);
+  
+-@@ -676,14 +697,25 @@ static int nf_flow_tuple_ipv6(struct nf_
++@@ -676,14 +699,25 @@ static int nf_flow_tuple_ipv6(struct nf_
+  	return 0;
+  }
+  
+@@ -96,7 +98,7 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+ +	unsigned int len = ntohs(ip6h->payload_len);
+ +
+ +	if (!len && skb_is_gso(skb) && skb_is_gso_tcp(skb))
+-+		return skb->len - skb_network_offset(skb) - offset;
+++		return skb->len - offset;
+ +
+ +	return len + sizeof(*ip6h);
+ +}
+@@ -113,19 +115,21 @@ Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+  	struct ipv6hdr *ip6h;
+  
+  	dir = tuplehash->tuple.dir;
+-@@ -695,6 +727,11 @@ static int nf_flow_offload_ipv6_forward(
++@@ -695,6 +729,13 @@ static int nf_flow_offload_ipv6_forward(
+  
+  	ip6h = (struct ipv6hdr *)(skb_network_header(skb) + ctx->offset);
+  	thoff = sizeof(*ip6h) + ctx->offset;
+++	if (unlikely(skb_network_offset(skb) || skb->len < ctx->offset))
+++		return 0;
+ +	ip_len = nf_flow_ipv6_len(skb, ip6h, ctx->offset);
+-+	if (unlikely(ip_len + ctx->offset < thoff + ctx->hdrsize ||
+-+		     skb->len < ip_len + ctx->offset))
+++	if (unlikely(ip_len < thoff - ctx->offset + ctx->hdrsize ||
+++		     ip_len > skb->len - ctx->offset))
+ +		return 0;
+ +
+  	if (nf_flow_state_check(flow, ip6h->nexthdr, skb, thoff))
+  		return 0;
+  
+-@@ -710,6 +747,9 @@ static int nf_flow_offload_ipv6_forward(
++@@ -710,6 +751,9 @@ static int nf_flow_offload_ipv6_forward(
+  
+  	nf_flow_encap_pop(skb, tuplehash);
+  
+diff --git a/target/linux/rtl9617c/patches-6.18/660-net-bridge-hardware-flow-learning.patch b/target/linux/rtl9617c/patches-6.18/660-net-bridge-hardware-flow-learning.patch
+deleted file mode 100644
+index 05e16082e29051cefcd45991098ea72e51880b1f..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/660-net-bridge-hardware-flow-learning.patch
++++ /dev/null
+@@ -1,57 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] net: bridge: add br_fdb_refresh_offload() for hardware flow learning
+-
+-Export br_fdb_refresh_offload() so an offload driver driving hardware
+-flow learning can refresh FDB used/updated timestamps of entries
+-learned in hardware.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/include/linux/if_bridge.h b/include/linux/if_bridge.h
+-index 3daa3f6b9..e1e2cb202 100644
+---- a/include/linux/if_bridge.h
+-+++ b/include/linux/if_bridge.h
+-@@ -178,6 +178,8 @@ struct net_device *br_fdb_find_port(const struct net_device *br_dev,
+- 				    const unsigned char *addr,
+- 				    __u16 vid);
+- void br_fdb_clear_offload(const struct net_device *dev, u16 vid);
+-+void br_fdb_refresh_offload(const struct net_device *dev, const unsigned char *addr,
+-+			    u16 vid, bool source);
+- bool br_port_flag_is_set(const struct net_device *dev, unsigned long flag);
+- u8 br_port_get_stp_state(const struct net_device *dev);
+- clock_t br_get_ageing_time(const struct net_device *br_dev);
+-diff --git a/net/bridge/br_fdb.c b/net/bridge/br_fdb.c
+-index fe85c8f19..aedf7e205 100644
+---- a/net/bridge/br_fdb.c
+-+++ b/net/bridge/br_fdb.c
+-@@ -260,6 +260,30 @@ struct net_device *br_fdb_find_port(const struct net_device *br_dev,
+- }
+- EXPORT_SYMBOL_GPL(br_fdb_find_port);
+- 
+-+void br_fdb_refresh_offload(const struct net_device *dev, const unsigned char *addr,
+-+			    u16 vid, bool source)
+-+{
+-+	const struct net_bridge_port *port;
+-+	struct net_bridge_fdb_entry *fdb;
+-+
+-+	ASSERT_RTNL();
+-+	rcu_read_lock();
+-+	if (!dev)
+-+		goto out;
+-+	port = br_port_get_rcu(dev);
+-+	if (port) {
+-+		fdb = br_fdb_find_rcu(port->br, addr, vid);
+-+		if (fdb && READ_ONCE(fdb->dst) == port) {
+-+			WRITE_ONCE(fdb->used, jiffies);
+-+			if (source)
+-+				WRITE_ONCE(fdb->updated, jiffies);
+-+		}
+-+	}
+-+out:
+-+	rcu_read_unlock();
+-+}
+-+EXPORT_SYMBOL_GPL(br_fdb_refresh_offload);
+-+
+- struct net_bridge_fdb_entry *br_fdb_find_rcu(struct net_bridge *br,
+- 					     const unsigned char *addr,
+- 					     __u16 vid)
+diff --git a/target/linux/rtl9617c/patches-6.18/660-rtl9617c-bridge-offload.patch b/target/linux/rtl9617c/patches-6.18/660-rtl9617c-bridge-offload.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..a93cf3d46968a0bc131604fb6279d6afd4ff26f5
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/660-rtl9617c-bridge-offload.patch
+@@ -0,0 +1,110 @@
++Subject: [PATCH] rtl9617c bridge offload
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++660-net-bridge-hardware-flow-learning.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] net: bridge: add br_fdb_refresh_offload() for hardware flow learning
++
++Export br_fdb_refresh_offload() so an offload driver driving hardware
++flow learning can refresh FDB used/updated timestamps of entries
++learned in hardware.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++664-net-skbuff-rtl9617c-bridge-extension.patch
++From: lyq1996 <lyq123233@163.com>
++Subject: [PATCH] net: skbuff: add RTL9617C bridge frame skb extension
++
++Add a CONFIG_RTL9617C_SKB_EXT skb extension carrying the RTL9617C
++bridge frame metadata attached by the FE hardware bridge.
++
++Signed-off-by: lyq1996 <lyq123233@163.com>
++
++diff --git a/include/linux/if_bridge.h b/include/linux/if_bridge.h
++index 3daa3f6b9..e1e2cb202 100644
++--- a/include/linux/if_bridge.h
+++++ b/include/linux/if_bridge.h
++@@ -191,6 +191,8 @@ struct net_device *br_fdb_find_port(const struct net_device *br_dev,
++ 				    const unsigned char *addr,
++ 				    __u16 vid);
++ void br_fdb_clear_offload(const struct net_device *dev, u16 vid);
+++void br_fdb_refresh_offload(const struct net_device *dev, const unsigned char *addr,
+++			    u16 vid, bool source);
++ bool br_port_flag_is_set(const struct net_device *dev, unsigned long flag);
++ u8 br_port_get_stp_state(const struct net_device *dev);
++ clock_t br_get_ageing_time(const struct net_device *br_dev);
++diff --git a/net/bridge/br_fdb.c b/net/bridge/br_fdb.c
++index fe85c8f19..aedf7e205 100644
++--- a/net/bridge/br_fdb.c
+++++ b/net/bridge/br_fdb.c
++@@ -260,6 +260,30 @@ struct net_device *br_fdb_find_port(const struct net_device *br_dev,
++ }
++ EXPORT_SYMBOL_GPL(br_fdb_find_port);
++ 
+++void br_fdb_refresh_offload(const struct net_device *dev, const unsigned char *addr,
+++			    u16 vid, bool source)
+++{
+++	const struct net_bridge_port *port;
+++	struct net_bridge_fdb_entry *fdb;
+++
+++	ASSERT_RTNL();
+++	rcu_read_lock();
+++	if (!dev)
+++		goto out;
+++	port = br_port_get_rcu(dev);
+++	if (port) {
+++		fdb = br_fdb_find_rcu(port->br, addr, vid);
+++		if (fdb && READ_ONCE(fdb->dst) == port) {
+++			WRITE_ONCE(fdb->used, jiffies);
+++			if (source)
+++				WRITE_ONCE(fdb->updated, jiffies);
+++		}
+++	}
+++out:
+++	rcu_read_unlock();
+++}
+++EXPORT_SYMBOL_GPL(br_fdb_refresh_offload);
+++
++ struct net_bridge_fdb_entry *br_fdb_find_rcu(struct net_bridge *br,
++ 					     const unsigned char *addr,
++ 					     __u16 vid)
++diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
++index a14d7c90a..339193070 100644
++--- a/include/linux/skbuff.h
+++++ b/include/linux/skbuff.h
++@@ -4936,6 +4936,9 @@ enum skb_ext_id {
++ #endif
++ #if IS_ENABLED(CONFIG_INET_PSP)
++ 	SKB_EXT_PSP,
+++#endif
+++#ifdef CONFIG_RTL9617C_SKB_EXT
+++	SKB_EXT_RTL9617C_BRIDGE,
++ #endif
++ 	SKB_EXT_NUM, /* must be last */
++ };
++diff --git a/net/core/skbuff.c b/net/core/skbuff.c
++index 7cd4f55db..0c73dba27 100644
++--- a/net/core/skbuff.c
+++++ b/net/core/skbuff.c
++@@ -35,6 +35,9 @@
++ #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
++ 
++ #include <linux/module.h>
+++#ifdef CONFIG_RTL9617C_SKB_EXT
+++#include <linux/soc/realtek/rtl9617c-bridge.h>
+++#endif
++ #include <linux/types.h>
++ #include <linux/kernel.h>
++ #include <linux/mm.h>
++@@ -5137,6 +5140,9 @@ static const u8 skb_ext_type_len[] = {
++ #if IS_ENABLED(CONFIG_INET_PSP)
++ 	[SKB_EXT_PSP] = SKB_EXT_CHUNKSIZEOF(struct psp_skb_ext),
++ #endif
+++#ifdef CONFIG_RTL9617C_SKB_EXT
+++	[SKB_EXT_RTL9617C_BRIDGE] = SKB_EXT_CHUNKSIZEOF(struct rtl9617c_bridge_frame),
+++#endif
++ };
++ 
++ static __always_inline unsigned int skb_ext_total_length(void)
+diff --git a/target/linux/rtl9617c/patches-6.18/661-netfilter-flowtable-neighbour-recovery.patch b/target/linux/rtl9617c/patches-6.18/661-netfilter-flowtable-neighbour-recovery.patch
+index 6c39f4ca133982cfc1e9c1a7d9b09ca0edf4475d..0de5e3d88a29cd2e9d1db77f04b0ee863ae18a73 100644
+--- a/target/linux/rtl9617c/patches-6.18/661-netfilter-flowtable-neighbour-recovery.patch
++++ b/target/linux/rtl9617c/patches-6.18/661-netfilter-flowtable-neighbour-recovery.patch
+@@ -108,7 +108,7 @@ published to hardware.
+  	flow->timeout = nf_flowtable_time_stamp + flow_offload_get_timeout(flow);
+  
+  	err = rhashtable_insert_fast(&flow_table->rhashtable,
+-@@ -621,6 +660,7 @@
++@@ -622,6 +661,7 @@
+  
+  	if (nf_flow_has_expired(flow) ||
+  	    nf_ct_is_dying(flow->ct) ||
+diff --git a/target/linux/rtl9617c/patches-6.18/662-netfilter-flowtable-wq-max-active.patch b/target/linux/rtl9617c/patches-6.18/662-netfilter-flowtable-wq-max-active.patch
+index 80328b301b02e203e0a42a4c59dc54f478ce3f86..565c3b165edbc98415c6285767ad6ff00feba2a5 100644
+--- a/target/linux/rtl9617c/patches-6.18/662-netfilter-flowtable-wq-max-active.patch
++++ b/target/linux/rtl9617c/patches-6.18/662-netfilter-flowtable-wq-max-active.patch
+@@ -17,7 +17,7 @@ administrators can still tune max_active at runtime if needed.
+ 
+ --- a/net/netfilter/nf_flow_table_offload.c
+ +++ b/net/netfilter/nf_flow_table_offload.c
+-@@ -1497,17 +1497,17 @@ EXPORT_SYMBOL_GPL(nf_flow_table_offload_
++@@ -1504,17 +1504,17 @@ EXPORT_SYMBOL_GPL(nf_flow_table_offload_
+  int nf_flow_table_offload_init(void)
+  {
+  	nf_flow_offload_add_wq  = alloc_workqueue("nf_ft_offload_add",
+diff --git a/target/linux/rtl9617c/patches-6.18/664-net-skbuff-rtl9617c-bridge-extension.patch b/target/linux/rtl9617c/patches-6.18/664-net-skbuff-rtl9617c-bridge-extension.patch
+deleted file mode 100644
+index b57540f1d57648e118dfb0212e0dc1dca7c28f10..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/664-net-skbuff-rtl9617c-bridge-extension.patch
++++ /dev/null
+@@ -1,46 +0,0 @@
+-From: lyq1996 <lyq123233@163.com>
+-Subject: [PATCH] net: skbuff: add RTL9617C bridge frame skb extension
+-
+-Add a CONFIG_RTL9617C_SKB_EXT skb extension carrying the RTL9617C
+-bridge frame metadata attached by the FE hardware bridge.
+-
+-Signed-off-by: lyq1996 <lyq123233@163.com>
+-
+-diff --git a/include/linux/skbuff.h b/include/linux/skbuff.h
+-index a14d7c90a..339193070 100644
+---- a/include/linux/skbuff.h
+-+++ b/include/linux/skbuff.h
+-@@ -4934,6 +4934,9 @@ enum skb_ext_id {
+- #endif
+- #if IS_ENABLED(CONFIG_INET_PSP)
+- 	SKB_EXT_PSP,
+-+#endif
+-+#ifdef CONFIG_RTL9617C_SKB_EXT
+-+	SKB_EXT_RTL9617C_BRIDGE,
+- #endif
+- 	SKB_EXT_NUM, /* must be last */
+- };
+-diff --git a/net/core/skbuff.c b/net/core/skbuff.c
+-index 7cd4f55db..0c73dba27 100644
+---- a/net/core/skbuff.c
+-+++ b/net/core/skbuff.c
+-@@ -35,6 +35,9 @@
+- #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+- 
+- #include <linux/module.h>
+-+#ifdef CONFIG_RTL9617C_SKB_EXT
+-+#include <linux/soc/realtek/rtl9617c-bridge.h>
+-+#endif
+- #include <linux/types.h>
+- #include <linux/kernel.h>
+- #include <linux/mm.h>
+-@@ -5120,6 +5123,9 @@ static const u8 skb_ext_type_len[] = {
+- #if IS_ENABLED(CONFIG_INET_PSP)
+- 	[SKB_EXT_PSP] = SKB_EXT_CHUNKSIZEOF(struct psp_skb_ext),
+- #endif
+-+#ifdef CONFIG_RTL9617C_SKB_EXT
+-+	[SKB_EXT_RTL9617C_BRIDGE] = SKB_EXT_CHUNKSIZEOF(struct rtl9617c_bridge_frame),
+-+#endif
+- };
+- 
+- static __always_inline unsigned int skb_ext_total_length(void)
+diff --git a/target/linux/rtl9617c/patches-6.18/670-export-wfo-kernel-symbols.patch b/target/linux/rtl9617c/patches-6.18/670-export-wfo-kernel-symbols.patch
+index e43f6df8e7431710e2fc5ffe19f433f76fd4410d..a1436f652929bed3600449d9d55b4cc63ec37227 100644
+--- a/target/linux/rtl9617c/patches-6.18/670-export-wfo-kernel-symbols.patch
++++ b/target/linux/rtl9617c/patches-6.18/670-export-wfo-kernel-symbols.patch
+@@ -22,8 +22,7 @@ Signed-off-by: TYFCA1 port <tyfca1@localhost>
+ ---
+ --- a/kernel/sched/syscalls.c
+ +++ b/kernel/sched/syscalls.c
+-@@ -203,7 +203,8 @@ int idle_cpu(int cpu)
+- 		return 0;
++@@ -203,6 +203,7 @@ int idle_cpu(int cpu)
+  
+  	return 1;
+  }
+diff --git a/target/linux/rtl9617c/patches-6.18/700-net-mdio-realtek-taurus.patch b/target/linux/rtl9617c/patches-6.18/700-net-mdio-realtek-taurus.patch
+deleted file mode 100644
+index 1679200ac0ebe560f6eed5ad7ec0f71f8bab72e2..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/700-net-mdio-realtek-taurus.patch
++++ /dev/null
+@@ -1,35 +0,0 @@
+-From: crysister <37686966+crysister@users.noreply.github.com>
+-Subject: [PATCH] net: mdio: add Realtek Taurus MDIO bus controller driver
+-
+-Hook the Taurus MDIO bus controller driver, provided via files-6.18,
+-into the mdio subsystem.
+-
+-Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+-
+-diff --git a/drivers/net/mdio/Kconfig b/drivers/net/mdio/Kconfig
+-@@ -170,6 +170,16 @@
+- 	  This driver supports the MDIO interface found in the Realtek
+- 	  RTL9300 family of Ethernet switches with integrated SoC.
+- 
+-+config MDIO_REALTEK_TAURUS
+-+	tristate "Realtek Taurus MDIO interface"
+-+	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+-+	depends on HAS_IOMEM
+-+	help
+-+	  This driver supports the MDIO interface found in Realtek Taurus
+-+	  SoCs. External PHYs are accessed with Clause 22 and Clause 45
+-+	  frames on the MDIO pins, while the integrated Gigabit Ethernet PHYs
+-+	  are accessed through their memory mapped register window.
+-+
+- config MDIO_REGMAP
+- 	tristate
+- 	help
+-diff --git a/drivers/net/mdio/Makefile b/drivers/net/mdio/Makefile
+-@@ -21,6 +21,7 @@
+- obj-$(CONFIG_MDIO_MVUSB)		+= mdio-mvusb.o
+- obj-$(CONFIG_MDIO_OCTEON)		+= mdio-octeon.o
+- obj-$(CONFIG_MDIO_REALTEK_RTL9300)	+= mdio-realtek-rtl9300.o
+-+obj-$(CONFIG_MDIO_REALTEK_TAURUS)	+= mdio-realtek-taurus.o
+- obj-$(CONFIG_MDIO_REGMAP)		+= mdio-regmap.o
+- obj-$(CONFIG_MDIO_SUN4I)		+= mdio-sun4i.o
+- obj-$(CONFIG_MDIO_THUNDER)		+= mdio-thunder.o
+diff --git a/target/linux/rtl9617c/patches-6.18/700-rtl9617c-ethernet-phy.patch b/target/linux/rtl9617c/patches-6.18/700-rtl9617c-ethernet-phy.patch
+new file mode 100644
+index 0000000000000000000000000000000000000000..68688588f049e391f1bf8738f6a5e1e9b58107c9
+--- /dev/null
++++ b/target/linux/rtl9617c/patches-6.18/700-rtl9617c-ethernet-phy.patch
+@@ -0,0 +1,440 @@
++Subject: [PATCH] rtl9617c ethernet phy
++
++Consolidate the following independent patches in their original order.
++Original authors, descriptions and sign-offs:
++
++700-net-mdio-realtek-taurus.patch
++From: crysister <37686966+crysister@users.noreply.github.com>
++Subject: [PATCH] net: mdio: add Realtek Taurus MDIO bus controller driver
++
++Hook the Taurus MDIO bus controller driver, provided via files-6.18,
++into the mdio subsystem.
++
++Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
++
++710-phy-realtek-taurus-serdes.patch
++From: crysister <37686966+crysister@users.noreply.github.com>
++Subject: [PATCH] phy: realtek: add Taurus Ethernet SerDes PHY driver
++
++Hook the Taurus Ethernet SerDes PHY driver, provided via files-6.18,
++into the realtek PHY subsystem.
++
++Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
++
++720-net-phy-realtek-hisgmii.patch
++From: crysister <37686966+crysister@users.noreply.github.com>
++Subject: [PATCH] net: phy: realtek: add RTL8221B HiSGMII mode support
++
++Add RTL8221B HiSGMII mode support to the realtek PHY driver, loading
++the PHY patch from firmware when the PHY node carries the
++"realtek,hisgmii" property; source provided via files-6.18.
++
++Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
++
++722-net-phy-realtek-rtl9617c-gphy.patch
++From: crysister <37686966+crysister@users.noreply.github.com>
++Subject: [PATCH] net: phy: add Realtek RTL9617C internal GPHY driver
++
++Hook the RTL9617C internal quad Gigabit PHY driver, provided via
++files-6.18, into the phy subsystem.
++
++Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
++
++diff --git a/drivers/net/mdio/Kconfig b/drivers/net/mdio/Kconfig
++--- a/drivers/net/mdio/Kconfig
+++++ b/drivers/net/mdio/Kconfig
++@@ -170,6 +170,16 @@
++ 	  This driver supports the MDIO interface found in the Realtek
++ 	  RTL9300 family of Ethernet switches with integrated SoC.
++ 
+++config MDIO_REALTEK_TAURUS
+++	tristate "Realtek Taurus MDIO interface"
+++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+++	depends on HAS_IOMEM
+++	help
+++	  This driver supports the MDIO interface found in Realtek Taurus
+++	  SoCs. External PHYs are accessed with Clause 22 and Clause 45
+++	  frames on the MDIO pins, while the integrated Gigabit Ethernet PHYs
+++	  are accessed through their memory mapped register window.
+++
++ config MDIO_REGMAP
++ 	tristate
++ 	help
++diff --git a/drivers/net/mdio/Makefile b/drivers/net/mdio/Makefile
++--- a/drivers/net/mdio/Makefile
+++++ b/drivers/net/mdio/Makefile
++@@ -21,6 +21,7 @@
++ obj-$(CONFIG_MDIO_MVUSB)		+= mdio-mvusb.o
++ obj-$(CONFIG_MDIO_OCTEON)		+= mdio-octeon.o
++ obj-$(CONFIG_MDIO_REALTEK_RTL9300)	+= mdio-realtek-rtl9300.o
+++obj-$(CONFIG_MDIO_REALTEK_TAURUS)	+= mdio-realtek-taurus.o
++ obj-$(CONFIG_MDIO_REGMAP)		+= mdio-regmap.o
++ obj-$(CONFIG_MDIO_SUN4I)		+= mdio-sun4i.o
++ obj-$(CONFIG_MDIO_THUNDER)		+= mdio-thunder.o
++diff --git a/drivers/phy/realtek/Kconfig b/drivers/phy/realtek/Kconfig
++--- a/drivers/phy/realtek/Kconfig
+++++ b/drivers/phy/realtek/Kconfig
++@@ -29,4 +29,22 @@
++ 	  DWC3 USB IP. This driver will do the PHY initialization
++ 	  of the parameters.
++ 
+++config PHY_REALTEK_TAURUS_SERDES
+++	tristate "Realtek Taurus Ethernet SerDes PHY driver"
+++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+++	depends on OF && HAS_IOMEM
+++	select GENERIC_PHY
+++	help
+++	  Ethernet SerDes of Realtek Taurus SoCs. It connects the network
+++	  interface to an external PHY using SGMII or 2500BASE-X.
+++
+++config PHY_REALTEK_TAURUS_LANE
+++	tristate "Realtek Taurus lane PHY driver"
+++	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+++	depends on OF && HAS_IOMEM
+++	select GENERIC_PHY
+++	help
+++	  Lane power control of the SerDes lanes of Realtek Taurus SoCs.
+++	  Each lane serves PCIe, USB3 or SGMII/HSGMII controllers.
+++
++ endif # ARCH_REALTEK || COMPILE_TEST
++diff --git a/drivers/phy/realtek/Makefile b/drivers/phy/realtek/Makefile
++--- a/drivers/phy/realtek/Makefile
+++++ b/drivers/phy/realtek/Makefile
++@@ -1,3 +1,5 @@
++ # SPDX-License-Identifier: GPL-2.0
++ obj-$(CONFIG_PHY_RTK_RTD_USB2PHY)	+= phy-rtk-usb2.o
++ obj-$(CONFIG_PHY_RTK_RTD_USB3PHY)	+= phy-rtk-usb3.o
+++obj-$(CONFIG_PHY_REALTEK_TAURUS_SERDES)	+= phy-taurus-serdes.o
+++obj-$(CONFIG_PHY_REALTEK_TAURUS_LANE)	+= phy-taurus-lane.o
++diff --git a/drivers/net/phy/realtek/Kconfig b/drivers/net/phy/realtek/Kconfig
++index 23d453c..1463242 100644
++--- a/drivers/net/phy/realtek/Kconfig
+++++ b/drivers/net/phy/realtek/Kconfig
++@@ -13,4 +13,13 @@ config REALTEK_PHY_HWMON
++ 	help
++ 	  Optional hwmon support for the temperature sensor
++ 
+++config REALTEK_PHY_HISGMII
+++	bool "RTL8221B HiSGMII mode support"
+++	depends on OF
+++	select FW_LOADER
+++	help
+++	  Support for the RTL8221B 2.5G PHY in HiSGMII mode, used when the
+++	  PHY node has the "realtek,hisgmii" property. The PHY patch is
+++	  loaded from firmware.
+++
++ endif # REALTEK_PHY
++diff --git a/drivers/net/phy/realtek/Makefile b/drivers/net/phy/realtek/Makefile
++index a35e3e3..6b13f5f 100644
++--- a/drivers/net/phy/realtek/Makefile
+++++ b/drivers/net/phy/realtek/Makefile
++@@ -2,5 +2,6 @@
++ realtek-y			+= realtek_main.o
++ realtek-y			+= phy_patch.o
++ realtek-y			+= phy_patch_rtl826x.o
+++realtek-$(CONFIG_REALTEK_PHY_HISGMII) += realtek_hisgmii.o
++ realtek-$(CONFIG_REALTEK_PHY_HWMON) += realtek_hwmon.o
++ obj-$(CONFIG_REALTEK_PHY)	+= realtek.o
++diff --git a/drivers/net/phy/realtek/realtek.h b/drivers/net/phy/realtek/realtek.h
++index c59089a..59a1783 100644
++--- a/drivers/net/phy/realtek/realtek.h
+++++ b/drivers/net/phy/realtek/realtek.h
++@@ -17,6 +17,44 @@ struct rtl826x_priv {
++ 	unsigned int sds_retries;
++ };
++ 
+++struct rtl822x_led {
+++	u8 active_low;
+++};
+++
++ int rtl822x_hwmon_init(struct phy_device *phydev);
++ 
+++int rtl822x_c45_get_features(struct phy_device *phydev);
+++int rtl822x_c45_config_aneg(struct phy_device *phydev);
+++int rtl822x_c45_read_status(struct phy_device *phydev);
+++int rtlgen_c45_resume(struct phy_device *phydev);
+++
+++int rtl822x_led_brightness_set(struct phy_device *phydev,
+++			       struct rtl822x_led *led, u8 index,
+++			       enum led_brightness value);
+++int rtl822x_led_hw_is_supported(struct phy_device *phydev, u8 index,
+++				unsigned long rules);
+++int rtl822x_led_hw_control_get(struct phy_device *phydev, u8 index,
+++			       unsigned long *rules);
+++int rtl822x_led_hw_control_set(struct phy_device *phydev,
+++			      struct rtl822x_led *led, u8 index,
+++			      unsigned long rules);
+++int rtl822x_led_polarity_set(struct phy_device *phydev,
+++			     struct rtl822x_led *led, int index,
+++			     unsigned long modes);
+++
+++#if IS_ENABLED(CONFIG_REALTEK_PHY_HISGMII)
+++int rtl8221b_hisgmii_match_phy_device(struct phy_device *phydev,
+++				      const struct phy_driver *phydrv);
+++int rtl8221b_hisgmii_probe(struct phy_device *phydev);
+++int rtl8221b_hisgmii_config_init(struct phy_device *phydev);
+++int rtl8221b_hisgmii_get_features(struct phy_device *phydev);
+++int rtl8221b_hisgmii_read_status(struct phy_device *phydev);
+++int rtl8221b_led_brightness_set(struct phy_device *phydev, u8 index,
+++					enum led_brightness value);
+++int rtl8221b_led_hw_control_set(struct phy_device *phydev, u8 index,
+++					unsigned long rules);
+++int rtl8221b_led_polarity_set(struct phy_device *phydev, int index,
+++				      unsigned long modes);
+++#endif
+++
++ #endif /* REALTEK_H */
++diff --git a/drivers/net/phy/realtek/realtek_main.c b/drivers/net/phy/realtek/realtek_main.c
++index c461ccc..c5c718b 100644
++--- a/drivers/net/phy/realtek/realtek_main.c
+++++ b/drivers/net/phy/realtek/realtek_main.c
++@@ -368,6 +368,7 @@ struct rtl8261x_priv {
++ };
++ 
++ struct rtl822x_priv {
+++	struct rtl822x_led led;
++ 	bool enable_aldps;
++ };
++ 
++@@ -2182,7 +2183,7 @@ static int rtl822xb_read_status(struct phy_device *phydev)
++ 	return 0;
++ }
++ 
++-static int rtl822x_c45_get_features(struct phy_device *phydev)
+++int rtl822x_c45_get_features(struct phy_device *phydev)
++ {
++ 	linkmode_set_bit(ETHTOOL_LINK_MODE_TP_BIT,
++ 			 phydev->supported);
++@@ -2193,7 +2194,7 @@ static int rtl822x_c45_get_features(struct phy_device *phydev)
++ 	return genphy_c45_pma_read_abilities(phydev);
++ }
++ 
++-static int rtl822x_c45_config_aneg(struct phy_device *phydev)
+++int rtl822x_c45_config_aneg(struct phy_device *phydev)
++ {
++ 	bool changed = false;
++ 	int ret, val;
++@@ -2221,7 +2222,7 @@ static int rtl822x_c45_config_aneg(struct phy_device *phydev)
++ 	return genphy_c45_check_and_restart_aneg(phydev, changed);
++ }
++ 
++-static int rtl822x_c45_read_status(struct phy_device *phydev)
+++int rtl822x_c45_read_status(struct phy_device *phydev)
++ {
++ 	int ret, val;
++ 
++@@ -2284,9 +2285,12 @@ static int rtl822xb_c45_read_status(struct phy_device *phydev)
++ 	return 0;
++ }
++ 
++-static int rtl822xb_led_brightness_set(struct phy_device *phydev, u8 index,
++-				       enum led_brightness value)
+++int rtl822x_led_brightness_set(struct phy_device *phydev,
+++			       struct rtl822x_led *led, u8 index,
+++			       enum led_brightness value)
++ {
+++	bool active_low = led->active_low & BIT(index);
+++	u16 lcr7 = 0;
++ 	int ret;
++ 
++ 	if (index >= RTL8211x_LED_COUNT)
++@@ -2304,14 +2308,19 @@ static int rtl822xb_led_brightness_set(struct phy_device *phydev, u8 index,
++ 	if (ret < 0)
++ 		return ret;
++ 
++-	if (value != LED_OFF)
++-		return phy_set_bits_mmd(phydev, MDIO_MMD_VEND2,
++-					RTL822X_VND2_LCR7,
++-					RTL822X_VND2_LED_POLAR(index));
++-	else
++-		return phy_clear_bits_mmd(phydev, MDIO_MMD_VEND2,
++-					  RTL822X_VND2_LCR7,
++-					  RTL822X_VND2_LED_POLAR(index));
+++	if ((value != LED_OFF) != active_low)
+++		lcr7 = RTL822X_VND2_LED_POLAR(index);
+++
+++	return phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+++			      RTL822X_VND2_LED_POLAR(index), lcr7);
+++}
+++
+++static int rtl822xb_led_brightness_set(struct phy_device *phydev, u8 index,
+++				       enum led_brightness value)
+++{
+++	struct rtl822x_priv *priv = phydev->priv;
+++
+++	return rtl822x_led_brightness_set(phydev, &priv->led, index, value);
++ }
++ 
++ static int rtl8261x_led_hw_is_supported(struct phy_device *phydev, u8 index,
++@@ -2523,8 +2532,8 @@ static int rtl8261x_led_polarity_set(struct phy_device *phydev, int index,
++ 			      active_low ? RTL822X_VND2_LED_POLAR(index) : 0);
++ }
++ 
++-static int rtl822xb_led_hw_is_supported(struct phy_device *phydev, u8 index,
++-					unsigned long rules)
+++int rtl822x_led_hw_is_supported(struct phy_device *phydev, u8 index,
+++				unsigned long rules)
++ {
++ 	const unsigned long  act_mask = BIT(TRIGGER_NETDEV_RX) |
++ 					BIT(TRIGGER_NETDEV_TX);
++@@ -2551,8 +2560,8 @@ static int rtl822xb_led_hw_is_supported(struct phy_device *phydev, u8 index,
++ 	return 0;
++ }
++ 
++-static int rtl822xb_led_hw_control_get(struct phy_device *phydev, u8 index,
++-				       unsigned long *rules)
+++int rtl822x_led_hw_control_get(struct phy_device *phydev, u8 index,
+++			       unsigned long *rules)
++ {
++ 	int val;
++ 
++@@ -2593,9 +2602,11 @@ static int rtl822xb_led_hw_control_get(struct phy_device *phydev, u8 index,
++ 	return 0;
++ }
++ 
++-static int rtl822xb_led_hw_control_set(struct phy_device *phydev, u8 index,
++-				       unsigned long rules)
+++int rtl822x_led_hw_control_set(struct phy_device *phydev,
+++			      struct rtl822x_led *led, u8 index,
+++			      unsigned long rules)
++ {
+++	u16 lcr7 = 0;
++ 	u16 val = 0;
++ 	bool act;
++ 	int ret;
++@@ -2633,9 +2644,51 @@ static int rtl822xb_led_hw_control_set(struct phy_device *phydev, u8 index,
++ 	if (ret < 0)
++ 		return ret;
++ 
++-	/* Reset polarity to default */
++-	return phy_clear_bits_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
++-				  RTL822X_VND2_LED_POLAR(index));
+++	if (led->active_low & BIT(index))
+++		lcr7 = RTL822X_VND2_LED_POLAR(index);
+++
+++	return phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+++			      RTL822X_VND2_LED_POLAR(index), lcr7);
+++}
+++
+++static int rtl822xb_led_hw_control_set(struct phy_device *phydev, u8 index,
+++				       unsigned long rules)
+++{
+++	struct rtl822x_priv *priv = phydev->priv;
+++
+++	return rtl822x_led_hw_control_set(phydev, &priv->led, index, rules);
+++}
+++
+++int rtl822x_led_polarity_set(struct phy_device *phydev,
+++			     struct rtl822x_led *led, int index,
+++			     unsigned long modes)
+++{
+++	bool active_low = false;
+++	u32 mode;
+++
+++	if (index >= RTL8211x_LED_COUNT)
+++		return -EINVAL;
+++
+++	for_each_set_bit(mode, &modes, __PHY_LED_MODES_NUM) {
+++		switch (mode) {
+++		case PHY_LED_ACTIVE_LOW:
+++			active_low = true;
+++			break;
+++		case PHY_LED_ACTIVE_HIGH:
+++			break;
+++		default:
+++			return -EINVAL;
+++		}
+++	}
+++
+++	if (active_low)
+++		led->active_low |= BIT(index);
+++	else
+++		led->active_low &= ~BIT(index);
+++
+++	return phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+++			      RTL822X_VND2_LED_POLAR(index),
+++			      active_low ? RTL822X_VND2_LED_POLAR(index) : 0);
++ }
++ 
++ static int rtl8224_cable_test_start(struct phy_device *phydev)
++@@ -3051,7 +3104,7 @@ static int rtlgen_resume(struct phy_device *phydev)
++ 	return ret;
++ }
++ 
++-static int rtlgen_c45_resume(struct phy_device *phydev)
+++int rtlgen_c45_resume(struct phy_device *phydev)
++ {
++ 	int ret = genphy_c45_pma_resume(phydev);
++ 
++@@ -3812,6 +3865,24 @@ static int rtl826x_set_tunable(struct phy_device *phydev,
++ }
++ 
++ static struct phy_driver realtek_drvs[] = {
+++#if IS_ENABLED(CONFIG_REALTEK_PHY_HISGMII)
+++	{
+++		.match_phy_device = rtl8221b_hisgmii_match_phy_device,
+++		.name		= "RTL8221B HiSGMII 2.5Gbps PHY",
+++		.probe		= rtl8221b_hisgmii_probe,
+++		.get_features	= rtl8221b_hisgmii_get_features,
+++		.config_init	= rtl8221b_hisgmii_config_init,
+++		.config_aneg	= rtl822x_c45_config_aneg,
+++		.read_status	= rtl8221b_hisgmii_read_status,
+++		.suspend	= genphy_c45_pma_suspend,
+++		.resume		= rtlgen_c45_resume,
+++		.led_brightness_set = rtl8221b_led_brightness_set,
+++		.led_hw_is_supported = rtl822x_led_hw_is_supported,
+++		.led_hw_control_get = rtl822x_led_hw_control_get,
+++		.led_hw_control_set = rtl8221b_led_hw_control_set,
+++		.led_polarity_set = rtl8221b_led_polarity_set,
+++	},
+++#endif
++ 	{
++ 		PHY_ID_MATCH_EXACT(0x00008201),
++ 		.name		= "RTL8201CP Ethernet",
++@@ -4007,8 +4078,8 @@ static struct phy_driver realtek_drvs[] = {
++ 		.read_mmd	= rtl822xb_read_mmd,
++ 		.write_mmd	= rtl822xb_write_mmd,
++ 		.led_brightness_set = rtl822xb_led_brightness_set,
++-		.led_hw_is_supported = rtl822xb_led_hw_is_supported,
++-		.led_hw_control_get = rtl822xb_led_hw_control_get,
+++		.led_hw_is_supported = rtl822x_led_hw_is_supported,
+++		.led_hw_control_get = rtl822x_led_hw_control_get,
++ 		.led_hw_control_set = rtl822xb_led_hw_control_set,
++ 	}, {
++ 		.match_phy_device = rtl8221b_vm_cg_match_phy_device,
++@@ -4031,8 +4102,8 @@ static struct phy_driver realtek_drvs[] = {
++ 		.read_mmd	= rtl822xb_read_mmd,
++ 		.write_mmd	= rtl822xb_write_mmd,
++ 		.led_brightness_set = rtl822xb_led_brightness_set,
++-		.led_hw_is_supported = rtl822xb_led_hw_is_supported,
++-		.led_hw_control_get = rtl822xb_led_hw_control_get,
+++		.led_hw_is_supported = rtl822x_led_hw_is_supported,
+++		.led_hw_control_get = rtl822x_led_hw_control_get,
++ 		.led_hw_control_set = rtl822xb_led_hw_control_set,
++ 	}, {
++ 		.match_phy_device = rtl8251b_c45_match_phy_device,
++--- a/drivers/net/phy/Kconfig
+++++ b/drivers/net/phy/Kconfig
++@@ -543,6 +543,13 @@ config XILINX_GMII2RGMII
++ 	help
++ 	  This driver support xilinx GMII to RGMII IP core it provides
++ 	  the Reduced Gigabit Media Independent Interface(RGMII) between
++ 	  Ethernet physical media devices and the Gigabit Ethernet controller.
++ 
+++config RTL9617C_GPHY_PHY
+++	tristate "Realtek RTL9617C internal quad Gigabit PHY"
+++	help
+++	  Support for the integrated quad Gigabit Ethernet PHY (0x001ccac4)
+++	  in Realtek RTL9617C/Taurus SoCs with chip-revision firmware patches
+++	  and optional eFuse calibration.
+++
++ endif # PHYLIB
++--- a/drivers/net/phy/Makefile
+++++ b/drivers/net/phy/Makefile
++@@ -103,5 +103,6 @@ obj-$(CONFIG_NXP_TJA11XX_PHY)	+= nxp-tja11xx.o
++ obj-y				+= qcom/
++ obj-$(CONFIG_QSEMI_PHY)		+= qsemi.o
+++obj-$(CONFIG_RTL9617C_GPHY_PHY)	+= rtl9617c_gphy.o
++ obj-$(CONFIG_REALTEK_PHY)	+= realtek/
++ obj-$(CONFIG_RENESAS_PHY)	+= uPD60620.o
++ obj-$(CONFIG_ROCKCHIP_PHY)	+= rockchip.o
+diff --git a/target/linux/rtl9617c/patches-6.18/710-phy-realtek-taurus-serdes.patch b/target/linux/rtl9617c/patches-6.18/710-phy-realtek-taurus-serdes.patch
+deleted file mode 100644
+index 570267e70fa7db984848b0e7ed9fca47d4bd6342..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/710-phy-realtek-taurus-serdes.patch
++++ /dev/null
+@@ -1,39 +0,0 @@
+-From: crysister <37686966+crysister@users.noreply.github.com>
+-Subject: [PATCH] phy: realtek: add Taurus Ethernet SerDes PHY driver
+-
+-Hook the Taurus Ethernet SerDes PHY driver, provided via files-6.18,
+-into the realtek PHY subsystem.
+-
+-Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+-
+-diff --git a/drivers/phy/realtek/Kconfig b/drivers/phy/realtek/Kconfig
+-@@ -29,4 +29,22 @@
+- 	  DWC3 USB IP. This driver will do the PHY initialization
+- 	  of the parameters.
+- 
+-+config PHY_REALTEK_TAURUS_SERDES
+-+	tristate "Realtek Taurus Ethernet SerDes PHY driver"
+-+	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+-+	depends on OF && HAS_IOMEM
+-+	select GENERIC_PHY
+-+	help
+-+	  Ethernet SerDes of Realtek Taurus SoCs. It connects the network
+-+	  interface to an external PHY using SGMII or 2500BASE-X.
+-+
+-+config PHY_REALTEK_TAURUS_LANE
+-+	tristate "Realtek Taurus lane PHY driver"
+-+	depends on ARCH_REALTEK_TAURUS || COMPILE_TEST
+-+	depends on OF && HAS_IOMEM
+-+	select GENERIC_PHY
+-+	help
+-+	  Lane power control of the SerDes lanes of Realtek Taurus SoCs.
+-+	  Each lane serves PCIe, USB3 or SGMII/HSGMII controllers.
+-+
+- endif # ARCH_REALTEK || COMPILE_TEST
+-diff --git a/drivers/phy/realtek/Makefile b/drivers/phy/realtek/Makefile
+-@@ -1,3 +1,5 @@
+- # SPDX-License-Identifier: GPL-2.0
+- obj-$(CONFIG_PHY_RTK_RTD_USB2PHY)	+= phy-rtk-usb2.o
+- obj-$(CONFIG_PHY_RTK_RTD_USB3PHY)	+= phy-rtk-usb3.o
+-+obj-$(CONFIG_PHY_REALTEK_TAURUS_SERDES)	+= phy-taurus-serdes.o
+-+obj-$(CONFIG_PHY_REALTEK_TAURUS_LANE)	+= phy-taurus-lane.o
+diff --git a/target/linux/rtl9617c/patches-6.18/720-net-phy-realtek-hisgmii.patch b/target/linux/rtl9617c/patches-6.18/720-net-phy-realtek-hisgmii.patch
+deleted file mode 100644
+index 8673d4c63e783a2349150e4ea0ffba5b58f223fa..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/720-net-phy-realtek-hisgmii.patch
++++ /dev/null
+@@ -1,316 +0,0 @@
+-From: crysister <37686966+crysister@users.noreply.github.com>
+-Subject: [PATCH] net: phy: realtek: add RTL8221B HiSGMII mode support
+-
+-Add RTL8221B HiSGMII mode support to the realtek PHY driver, loading
+-the PHY patch from firmware when the PHY node carries the
+-"realtek,hisgmii" property; source provided via files-6.18.
+-
+-Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+-
+-diff --git a/drivers/net/phy/realtek/Kconfig b/drivers/net/phy/realtek/Kconfig
+-index 23d453c..1463242 100644
+---- a/drivers/net/phy/realtek/Kconfig
+-+++ b/drivers/net/phy/realtek/Kconfig
+-@@ -13,4 +13,13 @@ config REALTEK_PHY_HWMON
+- 	help
+- 	  Optional hwmon support for the temperature sensor
+- 
+-+config REALTEK_PHY_HISGMII
+-+	bool "RTL8221B HiSGMII mode support"
+-+	depends on OF
+-+	select FW_LOADER
+-+	help
+-+	  Support for the RTL8221B 2.5G PHY in HiSGMII mode, used when the
+-+	  PHY node has the "realtek,hisgmii" property. The PHY patch is
+-+	  loaded from firmware.
+-+
+- endif # REALTEK_PHY
+-diff --git a/drivers/net/phy/realtek/Makefile b/drivers/net/phy/realtek/Makefile
+-index a35e3e3..6b13f5f 100644
+---- a/drivers/net/phy/realtek/Makefile
+-+++ b/drivers/net/phy/realtek/Makefile
+-@@ -2,5 +2,6 @@
+- realtek-y			+= realtek_main.o
+- realtek-y			+= phy_patch.o
+- realtek-y			+= phy_patch_rtl826x.o
+-+realtek-$(CONFIG_REALTEK_PHY_HISGMII) += realtek_hisgmii.o
+- realtek-$(CONFIG_REALTEK_PHY_HWMON) += realtek_hwmon.o
+- obj-$(CONFIG_REALTEK_PHY)	+= realtek.o
+-diff --git a/drivers/net/phy/realtek/realtek.h b/drivers/net/phy/realtek/realtek.h
+-index c59089a..59a1783 100644
+---- a/drivers/net/phy/realtek/realtek.h
+-+++ b/drivers/net/phy/realtek/realtek.h
+-@@ -17,6 +17,44 @@ struct rtl826x_priv {
+- 	unsigned int sds_retries;
+- };
+- 
+-+struct rtl822x_led {
+-+	u8 active_low;
+-+};
+-+
+- int rtl822x_hwmon_init(struct phy_device *phydev);
+- 
+-+int rtl822x_c45_get_features(struct phy_device *phydev);
+-+int rtl822x_c45_config_aneg(struct phy_device *phydev);
+-+int rtl822x_c45_read_status(struct phy_device *phydev);
+-+int rtlgen_c45_resume(struct phy_device *phydev);
+-+
+-+int rtl822x_led_brightness_set(struct phy_device *phydev,
+-+			       struct rtl822x_led *led, u8 index,
+-+			       enum led_brightness value);
+-+int rtl822x_led_hw_is_supported(struct phy_device *phydev, u8 index,
+-+				unsigned long rules);
+-+int rtl822x_led_hw_control_get(struct phy_device *phydev, u8 index,
+-+			       unsigned long *rules);
+-+int rtl822x_led_hw_control_set(struct phy_device *phydev,
+-+			      struct rtl822x_led *led, u8 index,
+-+			      unsigned long rules);
+-+int rtl822x_led_polarity_set(struct phy_device *phydev,
+-+			     struct rtl822x_led *led, int index,
+-+			     unsigned long modes);
+-+
+-+#if IS_ENABLED(CONFIG_REALTEK_PHY_HISGMII)
+-+int rtl8221b_hisgmii_match_phy_device(struct phy_device *phydev,
+-+				      const struct phy_driver *phydrv);
+-+int rtl8221b_hisgmii_probe(struct phy_device *phydev);
+-+int rtl8221b_hisgmii_config_init(struct phy_device *phydev);
+-+int rtl8221b_hisgmii_get_features(struct phy_device *phydev);
+-+int rtl8221b_hisgmii_read_status(struct phy_device *phydev);
+-+int rtl8221b_led_brightness_set(struct phy_device *phydev, u8 index,
+-+					enum led_brightness value);
+-+int rtl8221b_led_hw_control_set(struct phy_device *phydev, u8 index,
+-+					unsigned long rules);
+-+int rtl8221b_led_polarity_set(struct phy_device *phydev, int index,
+-+				      unsigned long modes);
+-+#endif
+-+
+- #endif /* REALTEK_H */
+-diff --git a/drivers/net/phy/realtek/realtek_main.c b/drivers/net/phy/realtek/realtek_main.c
+-index c461ccc..c5c718b 100644
+---- a/drivers/net/phy/realtek/realtek_main.c
+-+++ b/drivers/net/phy/realtek/realtek_main.c
+-@@ -368,6 +368,7 @@ struct rtl8261x_priv {
+- };
+- 
+- struct rtl822x_priv {
+-+	struct rtl822x_led led;
+- 	bool enable_aldps;
+- };
+- 
+-@@ -2182,7 +2183,7 @@ static int rtl822xb_read_status(struct phy_device *phydev)
+- 	return 0;
+- }
+- 
+--static int rtl822x_c45_get_features(struct phy_device *phydev)
+-+int rtl822x_c45_get_features(struct phy_device *phydev)
+- {
+- 	linkmode_set_bit(ETHTOOL_LINK_MODE_TP_BIT,
+- 			 phydev->supported);
+-@@ -2193,7 +2194,7 @@ static int rtl822x_c45_get_features(struct phy_device *phydev)
+- 	return genphy_c45_pma_read_abilities(phydev);
+- }
+- 
+--static int rtl822x_c45_config_aneg(struct phy_device *phydev)
+-+int rtl822x_c45_config_aneg(struct phy_device *phydev)
+- {
+- 	bool changed = false;
+- 	int ret, val;
+-@@ -2221,7 +2222,7 @@ static int rtl822x_c45_config_aneg(struct phy_device *phydev)
+- 	return genphy_c45_check_and_restart_aneg(phydev, changed);
+- }
+- 
+--static int rtl822x_c45_read_status(struct phy_device *phydev)
+-+int rtl822x_c45_read_status(struct phy_device *phydev)
+- {
+- 	int ret, val;
+- 
+-@@ -2284,9 +2285,12 @@ static int rtl822xb_c45_read_status(struct phy_device *phydev)
+- 	return 0;
+- }
+- 
+--static int rtl822xb_led_brightness_set(struct phy_device *phydev, u8 index,
+--				       enum led_brightness value)
+-+int rtl822x_led_brightness_set(struct phy_device *phydev,
+-+			       struct rtl822x_led *led, u8 index,
+-+			       enum led_brightness value)
+- {
+-+	bool active_low = led->active_low & BIT(index);
+-+	u16 lcr7 = 0;
+- 	int ret;
+- 
+- 	if (index >= RTL8211x_LED_COUNT)
+-@@ -2304,14 +2308,19 @@ static int rtl822xb_led_brightness_set(struct phy_device *phydev, u8 index,
+- 	if (ret < 0)
+- 		return ret;
+- 
+--	if (value != LED_OFF)
+--		return phy_set_bits_mmd(phydev, MDIO_MMD_VEND2,
+--					RTL822X_VND2_LCR7,
+--					RTL822X_VND2_LED_POLAR(index));
+--	else
+--		return phy_clear_bits_mmd(phydev, MDIO_MMD_VEND2,
+--					  RTL822X_VND2_LCR7,
+--					  RTL822X_VND2_LED_POLAR(index));
+-+	if ((value != LED_OFF) != active_low)
+-+		lcr7 = RTL822X_VND2_LED_POLAR(index);
+-+
+-+	return phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+-+			      RTL822X_VND2_LED_POLAR(index), lcr7);
+-+}
+-+
+-+static int rtl822xb_led_brightness_set(struct phy_device *phydev, u8 index,
+-+				       enum led_brightness value)
+-+{
+-+	struct rtl822x_priv *priv = phydev->priv;
+-+
+-+	return rtl822x_led_brightness_set(phydev, &priv->led, index, value);
+- }
+- 
+- static int rtl8261x_led_hw_is_supported(struct phy_device *phydev, u8 index,
+-@@ -2523,8 +2532,8 @@ static int rtl8261x_led_polarity_set(struct phy_device *phydev, int index,
+- 			      active_low ? RTL822X_VND2_LED_POLAR(index) : 0);
+- }
+- 
+--static int rtl822xb_led_hw_is_supported(struct phy_device *phydev, u8 index,
+--					unsigned long rules)
+-+int rtl822x_led_hw_is_supported(struct phy_device *phydev, u8 index,
+-+				unsigned long rules)
+- {
+- 	const unsigned long  act_mask = BIT(TRIGGER_NETDEV_RX) |
+- 					BIT(TRIGGER_NETDEV_TX);
+-@@ -2551,8 +2560,8 @@ static int rtl822xb_led_hw_is_supported(struct phy_device *phydev, u8 index,
+- 	return 0;
+- }
+- 
+--static int rtl822xb_led_hw_control_get(struct phy_device *phydev, u8 index,
+--				       unsigned long *rules)
+-+int rtl822x_led_hw_control_get(struct phy_device *phydev, u8 index,
+-+			       unsigned long *rules)
+- {
+- 	int val;
+- 
+-@@ -2593,9 +2602,11 @@ static int rtl822xb_led_hw_control_get(struct phy_device *phydev, u8 index,
+- 	return 0;
+- }
+- 
+--static int rtl822xb_led_hw_control_set(struct phy_device *phydev, u8 index,
+--				       unsigned long rules)
+-+int rtl822x_led_hw_control_set(struct phy_device *phydev,
+-+			      struct rtl822x_led *led, u8 index,
+-+			      unsigned long rules)
+- {
+-+	u16 lcr7 = 0;
+- 	u16 val = 0;
+- 	bool act;
+- 	int ret;
+-@@ -2633,9 +2644,51 @@ static int rtl822xb_led_hw_control_set(struct phy_device *phydev, u8 index,
+- 	if (ret < 0)
+- 		return ret;
+- 
+--	/* Reset polarity to default */
+--	return phy_clear_bits_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+--				  RTL822X_VND2_LED_POLAR(index));
+-+	if (led->active_low & BIT(index))
+-+		lcr7 = RTL822X_VND2_LED_POLAR(index);
+-+
+-+	return phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+-+			      RTL822X_VND2_LED_POLAR(index), lcr7);
+-+}
+-+
+-+static int rtl822xb_led_hw_control_set(struct phy_device *phydev, u8 index,
+-+				       unsigned long rules)
+-+{
+-+	struct rtl822x_priv *priv = phydev->priv;
+-+
+-+	return rtl822x_led_hw_control_set(phydev, &priv->led, index, rules);
+-+}
+-+
+-+int rtl822x_led_polarity_set(struct phy_device *phydev,
+-+			     struct rtl822x_led *led, int index,
+-+			     unsigned long modes)
+-+{
+-+	bool active_low = false;
+-+	u32 mode;
+-+
+-+	if (index >= RTL8211x_LED_COUNT)
+-+		return -EINVAL;
+-+
+-+	for_each_set_bit(mode, &modes, __PHY_LED_MODES_NUM) {
+-+		switch (mode) {
+-+		case PHY_LED_ACTIVE_LOW:
+-+			active_low = true;
+-+			break;
+-+		case PHY_LED_ACTIVE_HIGH:
+-+			break;
+-+		default:
+-+			return -EINVAL;
+-+		}
+-+	}
+-+
+-+	if (active_low)
+-+		led->active_low |= BIT(index);
+-+	else
+-+		led->active_low &= ~BIT(index);
+-+
+-+	return phy_modify_mmd(phydev, MDIO_MMD_VEND2, RTL822X_VND2_LCR7,
+-+			      RTL822X_VND2_LED_POLAR(index),
+-+			      active_low ? RTL822X_VND2_LED_POLAR(index) : 0);
+- }
+- 
+- static int rtl8224_cable_test_start(struct phy_device *phydev)
+-@@ -3051,7 +3104,7 @@ static int rtlgen_resume(struct phy_device *phydev)
+- 	return ret;
+- }
+- 
+--static int rtlgen_c45_resume(struct phy_device *phydev)
+-+int rtlgen_c45_resume(struct phy_device *phydev)
+- {
+- 	int ret = genphy_c45_pma_resume(phydev);
+- 
+-@@ -3812,6 +3865,24 @@ static int rtl826x_set_tunable(struct phy_device *phydev,
+- }
+- 
+- static struct phy_driver realtek_drvs[] = {
+-+#if IS_ENABLED(CONFIG_REALTEK_PHY_HISGMII)
+-+	{
+-+		.match_phy_device = rtl8221b_hisgmii_match_phy_device,
+-+		.name		= "RTL8221B HiSGMII 2.5Gbps PHY",
+-+		.probe		= rtl8221b_hisgmii_probe,
+-+		.get_features	= rtl8221b_hisgmii_get_features,
+-+		.config_init	= rtl8221b_hisgmii_config_init,
+-+		.config_aneg	= rtl822x_c45_config_aneg,
+-+		.read_status	= rtl8221b_hisgmii_read_status,
+-+		.suspend	= genphy_c45_pma_suspend,
+-+		.resume		= rtlgen_c45_resume,
+-+		.led_brightness_set = rtl8221b_led_brightness_set,
+-+		.led_hw_is_supported = rtl822x_led_hw_is_supported,
+-+		.led_hw_control_get = rtl822x_led_hw_control_get,
+-+		.led_hw_control_set = rtl8221b_led_hw_control_set,
+-+		.led_polarity_set = rtl8221b_led_polarity_set,
+-+	},
+-+#endif
+- 	{
+- 		PHY_ID_MATCH_EXACT(0x00008201),
+- 		.name		= "RTL8201CP Ethernet",
+-@@ -4007,8 +4078,8 @@ static struct phy_driver realtek_drvs[] = {
+- 		.read_mmd	= rtl822xb_read_mmd,
+- 		.write_mmd	= rtl822xb_write_mmd,
+- 		.led_brightness_set = rtl822xb_led_brightness_set,
+--		.led_hw_is_supported = rtl822xb_led_hw_is_supported,
+--		.led_hw_control_get = rtl822xb_led_hw_control_get,
+-+		.led_hw_is_supported = rtl822x_led_hw_is_supported,
+-+		.led_hw_control_get = rtl822x_led_hw_control_get,
+- 		.led_hw_control_set = rtl822xb_led_hw_control_set,
+- 	}, {
+- 		.match_phy_device = rtl8221b_vm_cg_match_phy_device,
+-@@ -4031,8 +4102,8 @@ static struct phy_driver realtek_drvs[] = {
+- 		.read_mmd	= rtl822xb_read_mmd,
+- 		.write_mmd	= rtl822xb_write_mmd,
+- 		.led_brightness_set = rtl822xb_led_brightness_set,
+--		.led_hw_is_supported = rtl822xb_led_hw_is_supported,
+--		.led_hw_control_get = rtl822xb_led_hw_control_get,
+-+		.led_hw_is_supported = rtl822x_led_hw_is_supported,
+-+		.led_hw_control_get = rtl822x_led_hw_control_get,
+- 		.led_hw_control_set = rtl822xb_led_hw_control_set,
+- 	}, {
+- 		.match_phy_device = rtl8251b_c45_match_phy_device,
+diff --git a/target/linux/rtl9617c/patches-6.18/722-net-phy-realtek-rtl9617c-gphy.patch b/target/linux/rtl9617c/patches-6.18/722-net-phy-realtek-rtl9617c-gphy.patch
+deleted file mode 100644
+index 0920da9a523d39344b089995852d036c4906abdb..0000000000000000000000000000000000000000
+--- a/target/linux/rtl9617c/patches-6.18/722-net-phy-realtek-rtl9617c-gphy.patch
++++ /dev/null
+@@ -1,33 +0,0 @@
+-From: crysister <37686966+crysister@users.noreply.github.com>
+-Subject: [PATCH] net: phy: add Realtek RTL9617C internal GPHY driver
+-
+-Hook the RTL9617C internal quad Gigabit PHY driver, provided via
+-files-6.18, into the phy subsystem.
+-
+-Signed-off-by: crysister <37686966+crysister@users.noreply.github.com>
+-
+---- a/drivers/net/phy/Kconfig
+-+++ b/drivers/net/phy/Kconfig
+-@@ -542,6 +542,13 @@ config XILINX_GMII2RGMII
+- 	help
+- 	  This driver support xilinx GMII to RGMII IP core it provides
+- 	  the Reduced Gigabit Media Independent Interface(RGMII) between
+- 	  Ethernet physical media devices and the Gigabit Ethernet controller.
+- 
+-+config RTL9617C_GPHY_PHY
+-+	tristate "Realtek RTL9617C internal quad Gigabit PHY"
+-+	help
+-+	  Support for the integrated quad Gigabit Ethernet PHY (0x001ccac4)
+-+	  in Realtek RTL9617C/Taurus SoCs with chip-revision firmware patches
+-+	  and optional eFuse calibration.
+-+
+- endif # PHYLIB
+---- a/drivers/net/phy/Makefile
+-+++ b/drivers/net/phy/Makefile
+-@@ -105,6 +105,7 @@ obj-$(CONFIG_NXP_TJA11XX_PHY)	+= nxp-tja11xx.o
+- obj-y				+= qcom/
+- obj-$(CONFIG_QSEMI_PHY)		+= qsemi.o
+-+obj-$(CONFIG_RTL9617C_GPHY_PHY)	+= rtl9617c_gphy.o
+- obj-$(CONFIG_REALTEK_PHY)	+= realtek/
+- obj-$(CONFIG_RENESAS_PHY)	+= uPD60620.o
+- obj-$(CONFIG_ROCKCHIP_PHY)	+= rockchip.o

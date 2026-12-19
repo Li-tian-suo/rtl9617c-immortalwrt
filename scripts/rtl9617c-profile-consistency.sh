@@ -14,7 +14,7 @@ for profile in $profiles; do
 
   block=$(sed -n "/^define Device\/$profile$/,/^endef/p" "$IMAGE")
   dts=$(printf '%s\n' "$block" | sed -n 's/^  DEVICE_DTS := //p')
-  supported=$(printf '%s\n' "$block" | sed -n 's/^  SUPPORTED_DEVICES := //p')
+  supported=$(printf '%s\n' "$block" | sed -n 's/^  SUPPORTED_DEVICES [+:]= //p')
   [ -n "$dts" ] || { echo "$profile: missing DEVICE_DTS" >&2; errors=1; continue; }
   [ -f "$DTS_DIR/$dts.dts" ] || { echo "$profile: missing $dts.dts" >&2; errors=1; }
   [ -n "$supported" ] || { echo "$profile: missing SUPPORTED_DEVICES" >&2; errors=1; }

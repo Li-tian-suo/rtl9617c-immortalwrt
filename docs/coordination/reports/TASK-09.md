@@ -16,4 +16,3 @@
 - Corrected sensitive-field detection to unprefixed assignment names only.
 - Negative-path tests remain blocked without a valid POSIX Git worktree. No build or cloud workflow started.
 - Status: BLOCKED. Rollback: revert this commit.
-

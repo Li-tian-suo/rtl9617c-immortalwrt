@@ -52,4 +52,3 @@
 ## Rollback commit
 
 报告提交前的基线 `4ff0c5d`。回滚本专项报告提交即可，不涉及设备数据。AEAD 长度修复未重复采信，Crypto/TRNG/WDT/I2C/USB/SerDes 源码保持不变。
-

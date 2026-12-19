@@ -12,4 +12,3 @@ Branch: `r12/integration`. No task branch is merged merely because it is pushed.
 ## Coordinator authority
 
 See COORDINATOR.md. The coordinator owns branch admission, code review, formal DRV numbering, integration commits, regression evidence, and release-candidate preparation. A pushed branch is only evidence for review, never automatic merge approval.
-
