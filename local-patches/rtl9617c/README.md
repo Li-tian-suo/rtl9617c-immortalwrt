@@ -8,8 +8,8 @@ set -eu
 while IFS= read -r file; do
     git apply --index --whitespace=nowarn "$P/$file"
 done < "$P/series"
-test "$(git write-tree)" = 930fdc11b33ec2061e47a9f9812049874a597b7f
+test "$(git write-tree)" = 99d4e53c59abe31032cb7ce456ed181373faf518
 ```
 
-The expected tree excludes this export directory. The integration branch already contains the changes.
+The expected tree excludes this export directory. master already contains the changes.
 For updates, replay on the full new upstream tip, resolve and retest each layer, then regenerate each patch with git diff --binary --full-index --no-renames between consecutive commits. Refresh the base and expected tree.

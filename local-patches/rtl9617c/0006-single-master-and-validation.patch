@@ -1,0 +1,228 @@
+diff --git a/.github/workflows/build-rtl9617c.yml b/.github/workflows/build-rtl9617c.yml
+index 0505aae7324cbac1caa435e2becadc057e325e54..edcc7abfd40417a1b762afdb2d1da4c83af52c4b 100644
+--- a/.github/workflows/build-rtl9617c.yml
++++ b/.github/workflows/build-rtl9617c.yml
+@@ -13,18 +13,6 @@ on:
+         required: false
+         default: false
+         type: boolean
+-  push:
+-    branches: [master]
+-    paths:
+-      - '.github/workflows/build-rtl9617c.yml'
+-      - 'target/linux/rtl9617c/**'
+-      - 'package/**'
+-      - 'configs/**'
+-      - 'feeds.conf.default'
+-  schedule:
+-    - cron: "0 18 * * 5" # weekly build every Saturday 02:00 CST
+-
+-# A new default-profile push replaces an older build of the same branch/profile.
+ concurrency:
+   group: rtl9617c-${{ github.ref }}-${{ inputs.profiles || 'default' }}
+   cancel-in-progress: true
+@@ -182,12 +170,20 @@ jobs:
+           mapfile -t profiles < <(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config)
+           test "${#profiles[@]}" -gt 0
+           cd bin/targets/rtl9617c/generic
++          shopt -s nullglob
+           for profile in "${profiles[@]}"; do
+-            if ! compgen -G "*-${profile}-*-sysupgrade.itb" >/dev/null; then
+-              echo "::error::Missing sysupgrade image for $profile"
++            upgrades=( *-"${profile}"-squashfs-sysupgrade.itb )
++            recoveries=( *-"${profile}"-initramfs-recovery.itb )
++            if [ "${#upgrades[@]}" -ne 1 ] || [ "${#recoveries[@]}" -ne 1 ]; then
++              echo "::error::Expected exactly one sysupgrade and one recovery image for $profile"
++              exit 1
++            fi
++            if [ ! -s "${upgrades[0]}" ] || [ ! -s "${recoveries[0]}" ]; then
++              echo "::error::Empty firmware image for $profile"
+               exit 1
+             fi
+           done
++          shopt -u nullglob
+           mkdir -p "$GITHUB_WORKSPACE/artifact"
+           for f in *.itb *.manifest sha256sums profiles.json; do
+             [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/artifact/"
+diff --git a/AGENTS.md b/AGENTS.md
+index 49eb1854d392ae62bef71232c5292cb051485c76..367e297ffc6ab1509f7975521fedc73a4a96f23d 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -1,9 +1,9 @@
+ # RTL9617C multi-session development rules
+ 
+ ## Baseline and branches
+-- The coordination baseline is `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`.
+-- Every task uses a separate Git worktree and branch named `r12/task-xx-*`. Integration uses `r12/integration`.
+-- Never edit `master`, the public development baseline, or another task worktree directly. Fetch before reading remote task branches.
++- master is the only persistent branch. Historical R12/R13 branch instructions are obsolete.
++- Keep a single main checkout and use tags for rollback. Never force-push master.
++- Replay local-patches/rtl9617c on complete upstream snapshots and verify the exported tree before publishing.
+ - Preserve uncommitted user work. Stop and record a conflict instead of overwriting it.
+ 
+ ## Scope and safety
+@@ -18,7 +18,7 @@
+ - Use temporary IDs such as `TASK-01-001`. Only integration assigns formal DRV numbers.
+ 
+ ## Required delivery
+-Each task must commit actual code or a documented audit result plus `reports/TASK-xx.md`. The report must include baseline, branch and HEAD, files/functions checked, confirmed issues, actual changes, test evidence, unresolved issues, cross-module requests, dependencies, regression risk, rollback commit, and status. Push the task branch when permitted.
++Each task must commit actual code or a documented audit result plus `reports/TASK-xx.md`. The report must include baseline, branch and HEAD, files/functions checked, confirmed issues, actual changes, test evidence, unresolved issues, cross-module requests, dependencies, regression risk, rollback commit, and status. Publish reviewed changes through master.
+ 
+ ## Integration
+ Use `INTEGRATION.md`. Integration reviews upstream/public changes first, resolves dependencies and duplicate fixes, assigns DRV numbers, runs the authorized full regression and only then requests one unified build. No task may merge another unreviewed branch.
+diff --git a/BUGFIX_LOG.md b/BUGFIX_LOG.md
+index edb64a0b2ef271d986c115536003f7902d8fb718..1329c33b474d232da53dc8f2c1e03a0252fa943e 100644
+--- a/BUGFIX_LOG.md
++++ b/BUGFIX_LOG.md
+@@ -1,3 +1,9 @@
++## 单主线维护
++
++唯一长期分支为 master。下方 R12/R13 分支与并行工作树流程仅供历史追溯。完整同步 crysister 上游后重放 local-patches/rtl9617c，并核对 Git 树。原远程分支按 archive/pre-unify/<原分支名> 标签归档。旧 master e1057234，集成快照 d803cf4e。回退时先在隔离目录读取归档，按需 revert，避免恢复自动构建触发器。
++
++本轮吸收 36c4defd 的机型检查、R13 错误卷测试及 04f0f46a 的双镜像检查。13ef6261 / c859fa74 已有等价补丁。按 32e2b707 扩展 rtl_ni_qm_alloc 的 RX/DQ DMA 末地址检查，越界释放并返回 -ERANGE。ARM64 ni_qm.o 使用 KCFLAGS=-Werror 通过，预检通过，dash 与 BusyBox ash 各 34/34。只允许手动触发云构建。本轮未构建固件或上机。
++
+ ## R12.1 全量同步（取代下方旧快照）
+ 
+ 完整基线 crysister/master 83001fb01da2de1172306b55aa42953a5bf532c1，回退点 955cfbe1de5f4cb64571aa2aa55c67f2c538b6e5。本地差异单独导出到 local-patches/rtl9617c。后续先同步完整上游，再按顺序重放、解决冲突、重新导出并核对树。
+diff --git a/docs/coordination/INTEGRATION.md b/docs/coordination/INTEGRATION.md
+index a4c163058eb9e7752ebbaec3eccd2eb37bcf7c4f..1fafa0b0d2d614d501ee49baf026d03f0fe0b039 100644
+--- a/docs/coordination/INTEGRATION.md
++++ b/docs/coordination/INTEGRATION.md
+@@ -1,3 +1,9 @@
++## 单主线维护
++
++唯一长期分支为 master。下方 R12/R13 分支与并行工作树流程仅供历史追溯。完整同步 crysister 上游后重放 local-patches/rtl9617c，并核对 Git 树。原远程分支按 archive/pre-unify/<原分支名> 标签归档。旧 master e1057234，集成快照 d803cf4e。回退时先在隔离目录读取归档，按需 revert，避免恢复自动构建触发器。
++
++本轮吸收 36c4defd 的机型检查、R13 错误卷测试及 04f0f46a 的双镜像检查。13ef6261 / c859fa74 已有等价补丁。按 32e2b707 扩展 rtl_ni_qm_alloc 的 RX/DQ DMA 末地址检查，越界释放并返回 -ERANGE。ARM64 ni_qm.o 使用 KCFLAGS=-Werror 通过，预检通过，dash 与 BusyBox ash 各 34/34。只允许手动触发云构建。本轮未构建固件或上机。
++
+ # Integration procedure
+ 
+ 1. Confirm every task is based on `4ff0c5d7d6881644adc83e7fb94fe56ae8f54239`, fetch remote branches, and read reports.
+diff --git a/docs/coordination/START-HERE.md b/docs/coordination/START-HERE.md
+index 45c6b9628271ca6e6290b56c1e169b3e57b57e6b..5bd198f91da3efd6f9a063f8ef1437ce8b517663 100644
+--- a/docs/coordination/START-HERE.md
++++ b/docs/coordination/START-HERE.md
+@@ -1,3 +1,9 @@
++## 单主线维护
++
++唯一长期分支为 master。下方 R12/R13 分支与并行工作树流程仅供历史追溯。完整同步 crysister 上游后重放 local-patches/rtl9617c，并核对 Git 树。原远程分支按 archive/pre-unify/<原分支名> 标签归档。旧 master e1057234，集成快照 d803cf4e。回退时先在隔离目录读取归档，按需 revert，避免恢复自动构建触发器。
++
++本轮吸收 36c4defd 的机型检查、R13 错误卷测试及 04f0f46a 的双镜像检查。13ef6261 / c859fa74 已有等价补丁。按 32e2b707 扩展 rtl_ni_qm_alloc 的 RX/DQ DMA 末地址检查，越界释放并返回 -ERANGE。ARM64 ni_qm.o 使用 KCFLAGS=-Werror 通过，预检通过，dash 与 BusyBox ash 各 34/34。只允许手动触发云构建。本轮未构建固件或上机。
++
+ # R12 session startup
+ 
+ You are TASK-XX in `Li-tian-suo/rtl9617c-immortalwrt`.
+diff --git a/docs/coordination/STATUS.md b/docs/coordination/STATUS.md
+index 7aef048cce4c7b2ead03a56e55d4939f90e0479e..be7e36ce9c4a0d78b1b12addc31ce062b99e41dc 100644
+--- a/docs/coordination/STATUS.md
++++ b/docs/coordination/STATUS.md
+@@ -1,3 +1,9 @@
++## 单主线维护
++
++唯一长期分支为 master。下方 R12/R13 分支与并行工作树流程仅供历史追溯。完整同步 crysister 上游后重放 local-patches/rtl9617c，并核对 Git 树。原远程分支按 archive/pre-unify/<原分支名> 标签归档。旧 master e1057234，集成快照 d803cf4e。回退时先在隔离目录读取归档，按需 revert，避免恢复自动构建触发器。
++
++本轮吸收 36c4defd 的机型检查、R13 错误卷测试及 04f0f46a 的双镜像检查。13ef6261 / c859fa74 已有等价补丁。按 32e2b707 扩展 rtl_ni_qm_alloc 的 RX/DQ DMA 末地址检查，越界释放并返回 -ERANGE。ARM64 ni_qm.o 使用 KCFLAGS=-Werror 通过，预检通过，dash 与 BusyBox ash 各 34/34。只允许手动触发云构建。本轮未构建固件或上机。
++
+ ## R12.1 全量同步（取代下方旧快照）
+ 
+ 完整基线 crysister/master 83001fb01da2de1172306b55aa42953a5bf532c1，回退点 955cfbe1de5f4cb64571aa2aa55c67f2c538b6e5。本地差异单独导出到 local-patches/rtl9617c。后续先同步完整上游，再按顺序重放、解决冲突、重新导出并核对树。
+diff --git a/scripts/rtl9617c-ci-precheck.sh b/scripts/rtl9617c-ci-precheck.sh
+index 55fd3beeb3bd81a329f76469ec08ea06c73f8e3e..6a2f110c2fdd18b3de0a1fc964d5d275f4c3e643 100755
+--- a/scripts/rtl9617c-ci-precheck.sh
++++ b/scripts/rtl9617c-ci-precheck.sh
+@@ -26,9 +26,8 @@ import yaml
+ 
+ with open(sys.argv[1], encoding="utf-8") as stream:
+     workflow = yaml.load(stream, Loader=yaml.BaseLoader)
+-push = workflow["on"]["push"]
+-if not isinstance(push, dict) or push.get("branches") != ["master"]:
+-    sys.exit("expected master-only push filter")
++if set(workflow["on"]) != {"workflow_dispatch"}:
++    sys.exit("expected manual-only firmware builds")
+ uses = [step["uses"] for job in workflow["jobs"].values()
+         for step in job.get("steps", []) if "uses" in step]
+ if not any(ref.startswith("actions/checkout@") for ref in uses):
+diff --git a/scripts/rtl9617c-profile-consistency.sh b/scripts/rtl9617c-profile-consistency.sh
+index 84928239786f3dc564ac41f8ed0901acb265e1bb..d6bdb5f9f2b78faf57dd319cb32273b8222a7dbe 100755
+--- a/scripts/rtl9617c-profile-consistency.sh
++++ b/scripts/rtl9617c-profile-consistency.sh
+@@ -2,6 +2,7 @@
+ # Static consistency check for the RTL9617C image profiles.  This intentionally
+ # reads the source files instead of maintaining a second hand-written list.
+ set -eu
++set -f
+ 
+ ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+ IMAGE="$ROOT/target/linux/rtl9617c/image/Makefile"
+@@ -10,11 +11,20 @@ errors=0
+ profiles=$(sed -n 's/^TARGET_DEVICES += //p' "$IMAGE")
+ [ -n "$profiles" ] || { echo "no RTL9617C profiles found" >&2; exit 1; }
+ 
+-for profile in $profiles; do
++duplicates=$(printf '%s\n' "$profiles" | sort | uniq -d)
++[ -z "$duplicates" ] || { echo "duplicate target: $duplicates" >&2; errors=1; }
++seed=$(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\([a-zA-Z0-9_-]*\)=y$/\1/p' "$ROOT/configs/rtl9617c-full.config")
++[ -n "$seed" ] || { echo "no enabled RTL9617C seed profiles" >&2; exit 1; }
++for selected in $seed; do
++  printf '%s\n' "$profiles" | grep -Fxq -- "$selected" || {
++    echo "unknown seed profile: $selected" >&2; errors=1;
++  }
++done
+ 
++for profile in $profiles; do
+   block=$(sed -n "/^define Device\/$profile$/,/^endef/p" "$IMAGE")
+   dts=$(printf '%s\n' "$block" | sed -n 's/^  DEVICE_DTS := //p')
+-  supported=$(printf '%s\n' "$block" | sed -n 's/^  SUPPORTED_DEVICES [+:]= //p')
++  supported=$(printf '%s\n' "$block" | sed -n 's/^  SUPPORTED_DEVICES [:+]= //p')
+   [ -n "$dts" ] || { echo "$profile: missing DEVICE_DTS" >&2; errors=1; continue; }
+   [ -f "$DTS_DIR/$dts.dts" ] || { echo "$profile: missing $dts.dts" >&2; errors=1; }
+   [ -n "$supported" ] || { echo "$profile: missing SUPPORTED_DEVICES" >&2; errors=1; }
+diff --git a/scripts/rtl9617c-upgrade-guard-test.sh b/scripts/rtl9617c-upgrade-guard-test.sh
+index 0d4e457b53706f76ff5466cf896bc0178480a180..e7036990a709107f37ddce11c7a6ce6903e265f2 100644
+--- a/scripts/rtl9617c-upgrade-guard-test.sh
++++ b/scripts/rtl9617c-upgrade-guard-test.sh
+@@ -45,7 +45,11 @@ run() (
+  printf 'PASS %s %s %s %s\n' "$BOARD" "$IMAGE" "$TARGET" "$RELEASE_FAIL"
+ )
+ set -e
+-for b in youhua,pt1500-h10-2p5g youhua,pt1500-h01-2p5g youhua,pt1570-h10-cu-2p5g youhua,pt1570-h10-ct-2p5g tianyi,tyfca1-2p5g youhua,pt1570-r10-4ge tianyi,tyfza1-2p5g tianyi,tyfza1-4ge tianyi,tyfza1-2p5g-asic tianyi,tyfza1-4ge-asic; do run "$b" valid correct '' pass; done
++for b in youhua,pt1500-h10-2p5g youhua,pt1500-h01-2p5g youhua,pt1570-h10-cu-2p5g youhua,pt1570-r10-4ge tianyi,tyfza1-2p5g tianyi,tyfza1-4ge tianyi,tyfza1-2p5g-asic tianyi,tyfza1-4ge-asic; do run "$b" valid correct '' pass; done
++for b in youhua,pt1570-h10-ct-2p5g tianyi,tyfca1-2p5g; do
++ run "$b" valid correct "" pass
++ run "$b" valid wrong-volume "" fail
++done
+ b=tianyi,tyfza1-2p5g
+ run unsupported valid correct '' fail
+ run "$b" invalid correct '' fail
+@@ -100,4 +104,4 @@ runnand fail 1 1 0
+ runnand missing 1 1 0
+ runnand legacy 0 0 1
+ )
+-printf "PASS all 32 upgrade guard scenarios\n"
++printf "PASS all 34 upgrade guard scenarios\n"
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c
+index db54a6bf161f1061f6cf0c25f80a587cc3811684..acef6f3e5484fa1c343d83fd8b4e7e342e3d6ab4 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c
+@@ -1772,6 +1772,10 @@ int rtl_ni_qm_alloc(struct rtl9617c_ni *ni)
+ 			rtl_ni_qm_free(ni);
+ 			return -ENOMEM;
+ 		}
++		if (upper_32_bits(rxq->ring_dma + RTL_NI_QM_RING_SIZE * RTL_NI_QM_VOQS - 1)) {
++			rtl_ni_qm_free(ni);
++			return -ERANGE;
++		}
+ 	}
+ 
+ 	qm->dq = dmam_alloc_coherent(ni->dev, RTL_NI_DQ_SIZE, &qm->dq_dma,
+@@ -1780,6 +1784,10 @@ int rtl_ni_qm_alloc(struct rtl9617c_ni *ni)
+ 		rtl_ni_qm_free(ni);
+ 		return -ENOMEM;
+ 	}
++	if (upper_32_bits(qm->dq_dma + RTL_NI_DQ_SIZE - 1)) {
++		rtl_ni_qm_free(ni);
++		return -ERANGE;
++	}
+ 	ret = rtl_ni_qm_lan_dq_alloc(ni);
+ 	if (ret) {
+ 		rtl_ni_qm_free(ni);

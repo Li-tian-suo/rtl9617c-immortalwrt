@@ -3,3 +3,4 @@
 0003-rtl9617c-protect-board-upgrades-and-describe-TYFCA1-radio-LED-addressing.patch
 0004-firmware-restore-local-packages-and-pin-RTL-feeds.patch
 0005-coordination-carry-prechecks-diagnostics-and-full-sync-validation.patch
+0006-single-master-and-validation.patch
