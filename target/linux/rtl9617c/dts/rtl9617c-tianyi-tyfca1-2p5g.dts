@@ -291,7 +291,10 @@
 		 * LED stays on for as long as the interface is up.
 		 */
 		leds {
-			wifi_led {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			wifi_led@8 {
 				reg = <8>;
 				label = "LED_WLAN_5G";
 				active-low;
@@ -339,7 +342,10 @@
 		 * LED stays on for as long as the interface is up.
 		 */
 		leds {
-			wifi_led {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			wifi_led@8 {
 				reg = <8>;
 				label = "LED_WLAN_2G";
 				active-low;
@@ -408,14 +414,17 @@
 			};
 			partition@280000 {
 				label = "env";
+				read-only;
 				reg = <0x280000 0x40000>;
 			};
 			partition@2c0000 {
 				label = "env2";
+				read-only;
 				reg = <0x2c0000 0x40000>;
 			};
 			partition@300000 {
 				label = "static_conf";
+				read-only;
 				reg = <0x300000 0x40000>;
 			};
 

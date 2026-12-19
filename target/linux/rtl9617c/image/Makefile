@@ -28,7 +28,8 @@ RTL9617C_WIFI_PACKAGES := \
 	wpad-mbedtls kmod-rtw89-8852ce kmod-rtw89-8192xbe kmod-rtl9617c-wfo
 
 RTL9617C_FXS_PACKAGES := \
-	audio-support kmod-rtl9617c-fxs rtl9617c-fxs-tools
+	audio-support kmod-rtl9617c-fxs rtl9617c-fxs-tools \
+	luci-app-rtl9617c-fxs luci-i18n-rtl9617c-fxs-zh-cn
 
 # Cane/Pango FPGA boards extract top.bin from factory SquashFS via sqfscat.
 RTL9617C_TYFZA1_FPGA_PACKAGES := \

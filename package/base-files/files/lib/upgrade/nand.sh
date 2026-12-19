@@ -160,6 +160,10 @@ nand_attach_ubi() {
 		ubidev="$( nand_find_ubi "$ubipart" )"
 
 		if [ ! "$ubidev" ]; then
+			if [ "${CI_UBI_NO_FORMAT:-0}" = 1 ]; then
+				>&2 echo "cannot attach $ubipart; automatic UBI format prohibited"
+				return 1
+			fi
 			>&2 ubiformat /dev/mtd$mtdnum -y
 			>&2 ubiattach -m "$mtdnum"
 			ubidev="$( nand_find_ubi "$ubipart" )"
