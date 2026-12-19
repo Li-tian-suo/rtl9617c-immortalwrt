@@ -1048,6 +1048,7 @@ static void rtl_fe_mcast_l3_work(struct work_struct *work)
 		queue_delayed_work(system_wq, &l3->work, HZ);
 }
 
+#if defined(CONFIG_IP_MROUTE) || defined(CONFIG_IPV6_MROUTE)
 static void rtl_fe_mcast_l3_enqueue_pkt(struct rtl_fe_mcast_l3 *l3,
 					const struct rtl_fe_mcast_l3_pkt *pkt)
 {
@@ -1087,6 +1088,8 @@ static bool rtl_fe_mcast_l3_extract_ports(struct sk_buff *skb,
 	*dport = ntohs(p[1]);
 	return true;
 }
+
+#endif
 
 static unsigned int rtl_fe_mcast_l3_hook_v4(void *priv, struct sk_buff *skb,
 					    const struct nf_hook_state *state)
