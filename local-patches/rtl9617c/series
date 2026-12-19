@@ -1,0 +1,5 @@
+0001-rtl9617c-rebase-kernel-series-and-preserve-WFO-exports-on-Linux-6.18.64.patch
+0002-rtl9617c-layer-local-driver-fixes-over-upstream-FE-NI-and-PHY-updates.patch
+0003-rtl9617c-protect-board-upgrades-and-describe-TYFCA1-radio-LED-addressing.patch
+0004-firmware-restore-local-packages-and-pin-RTL-feeds.patch
+0005-coordination-carry-prechecks-diagnostics-and-full-sync-validation.patch

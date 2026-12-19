@@ -1,0 +1,3612 @@
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/char/hw_random/taurus-trng.c b/target/linux/rtl9617c/files-6.18/drivers/char/hw_random/taurus-trng.c
+index 7b490ac79e2c0305116d16c0df04cd636731f5b6..f949459f6aee92141bd0153fe836b749952efb5b 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/char/hw_random/taurus-trng.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/char/hw_random/taurus-trng.c
+@@ -57,6 +57,7 @@ union taurus_rng_ctrl_bits {
+ 
+ struct taurus_trng_ctrl {
+ 	struct device *dev;
++	struct hwrng rng;
+ 	void __iomem *reg;
+ 	int irq;
+ 	raw_spinlock_t lock;
+@@ -67,52 +68,53 @@ struct taurus_trng_ctrl {
+ 	atomic_t in_reset;
+ };
+ 
+-static int taurus_trng_wait_ready(struct hwrng *rng, bool wait)
++/* Poll outside the IRQ lock, then recheck readiness and consume one word
++ * while excluding reset register updates and other readers.
++ */
++static int taurus_trng_read_word(struct taurus_trng_ctrl *trng, u32 *word,
++				 bool wait)
+ {
+-	struct taurus_trng_ctrl *trng = (struct taurus_trng_ctrl *)rng->priv;
+-	int ready;
+-
+-	ready = TAURUS_OUT_READY & readl(trng->reg + TAURUS_RNG_RETURN0);
+-	if (!ready && wait) {
+-		readl_poll_timeout_atomic(trng->reg + TAURUS_RNG_RETURN0, ready,
+-					  ready & TAURUS_OUT_READY, 3, 1500);
+-		ready &= TAURUS_OUT_READY;
+-	}
++	unsigned long flags;
++	u32 ready;
++	int ret;
+ 
+-	return ready;
++	if (wait) {
++		ret = readl_poll_timeout_atomic(trng->reg + TAURUS_RNG_RETURN0,
++						ready, ready & TAURUS_OUT_READY,
++						3, 1500);
++		if (ret)
++			return ret;
++	}
++	raw_spin_lock_irqsave(&trng->lock, flags);
++	if (atomic_read(&trng->in_reset) ||
++	    !(readl(trng->reg + TAURUS_RNG_RETURN0) & TAURUS_OUT_READY)) {
++		ret = -EAGAIN;
++	} else {
++		*word = readl(trng->reg + TAURUS_RNG_RESULTR);
++		ret = 0;
++	}
++	raw_spin_unlock_irqrestore(&trng->lock, flags);
++	return ret;
+ }
+ 
+ static int taurus_trng_read(struct hwrng *rng, void *buf, size_t max, bool wait)
+ {
+-	struct taurus_trng_ctrl *trng = (struct taurus_trng_ctrl *)rng->priv;
+-	int retval = 0;
++	struct taurus_trng_ctrl *trng = container_of(rng, struct taurus_trng_ctrl, rng);
++	int retval = 0, ret = 0;
++	u32 word;
+ 
+-	while (atomic_read(&trng->in_reset) != 0) {
+-		if (!wait)
+-			return 0;
+-		cpu_relax();
+-	}
+-
+-	while (max >= sizeof(u32)) {
+-		if (!taurus_trng_wait_ready(rng, wait))
++	while (max >= sizeof(word)) {
++		ret = taurus_trng_read_word(trng, &word, wait);
++		if (ret)
+ 			break;
+-
+-		*(u32 *)buf = readl(trng->reg + TAURUS_RNG_RESULTR);
+-
+-		retval += sizeof(u32);
+-		buf += sizeof(u32);
+-		max -= sizeof(u32);
++		memcpy(buf, &word, sizeof(word));
++		retval += sizeof(word);
++		buf += sizeof(word);
++		max -= sizeof(word);
+ 	}
+-
+-	return retval || !wait ? retval : -EIO;
++	return retval || !wait ? retval : ret;
+ }
+ 
+-static struct hwrng taurus_trng_hwrng = {
+-	.name = "taurus-trng",
+-	.read = taurus_trng_read,
+-	.quality = 1000,
+-};
+-
+ static void taurus_trng_reset_assert(struct taurus_trng_ctrl *t, int mode)
+ {
+ 	unsigned long flags;
+@@ -285,30 +287,7 @@ static DEVICE_ATTR_RW(mode);
+ 
+ static int taurus_trng_data_get(struct taurus_trng_ctrl *trng, u32 *data)
+ {
+-	int i = 0;
+-
+-	while (i < TAURUS_MAX_POLL_CNT) {
+-		if (TAURUS_OUT_READY & readl(trng->reg + TAURUS_RNG_RETURN0))
+-			break;
+-		cpu_relax();
+-		cond_resched();
+-		i++;
+-	}
+-
+-	if (i >= TAURUS_MAX_POLL_CNT) {
+-		dev_err(trng->dev, "Thor RNG polling reaches limit (%d)",
+-			TAURUS_MAX_POLL_CNT);
+-		return -EBUSY;
+-	}
+-
+-	*data = readl(trng->reg + TAURUS_RNG_RESULTR);
+-
+-	if (!*data) {
+-		dev_err(trng->dev, "Thor RNG result is not available!");
+-		return -ENODATA;
+-	}
+-
+-	return 0;
++	return taurus_trng_read_word(trng, data, true);
+ }
+ 
+ static ssize_t data_show(struct device *dev, struct device_attribute *attr,
+@@ -381,7 +360,7 @@ static int taurus_trng_probe(struct platform_device *pdev)
+ 	ret = devm_request_irq(dev, trng->irq, taurus_trng_irq_handler,
+ 			       IRQF_NO_THREAD, "taurus-trng", trng);
+ 	if (ret)
+-		return ret;
++		goto err_power;
+ 
+ 	taurus_trng_setup(trng);
+ 
+@@ -391,8 +370,10 @@ static int taurus_trng_probe(struct platform_device *pdev)
+ 		goto err_irq;
+ 	}
+ 
+-	taurus_trng_hwrng.priv = (unsigned long)trng;
+-	ret = hwrng_register(&taurus_trng_hwrng);
++	trng->rng.name = dev_name(dev);
++	trng->rng.read = taurus_trng_read;
++	trng->rng.quality = 1000;
++	ret = hwrng_register(&trng->rng);
+ 	if (ret) {
+ 		dev_err(dev, "hwrng registration failed\n");
+ 		sysfs_remove_group(&dev->kobj, &taurus_trng_attr_group);
+@@ -405,6 +386,9 @@ static int taurus_trng_probe(struct platform_device *pdev)
+ err_irq:
+ 	writel(0, trng->reg + TAURUS_RNG_INT_EN);
+ 	devm_free_irq(dev, trng->irq, trng);
++err_power:
++	if (taurus_trng_set_pd(dev, true))
++		dev_warn(dev, "failed to power down RNG after probe error\n");
+ 	return ret;
+ }
+ 
+@@ -413,14 +397,15 @@ static void taurus_trng_remove(struct platform_device *pdev)
+ 	struct device *dev = &pdev->dev;
+ 	struct taurus_trng_ctrl *trng = dev_get_drvdata(dev);
+ 
+-	hwrng_unregister(&taurus_trng_hwrng);
++	hwrng_unregister(&trng->rng);
+ 	sysfs_remove_group(&dev->kobj, &taurus_trng_attr_group);
+ 	writel(0, trng->reg + TAURUS_RNG_INT_EN);
+ 	devm_free_irq(dev, trng->irq, trng);
+ 
+-	taurus_trng_set_pd(dev, true);
+-
+-	dev_info(dev, "Power down Thor RNG\n");
++	if (taurus_trng_set_pd(dev, true))
++		dev_warn(dev, "failed to power down Thor RNG\n");
++	else
++		dev_info(dev, "Power down Thor RNG\n");
+ }
+ 
+ static const struct of_device_id taurus_trng_of_match[] = {
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/crypto/realtek/rtk-taurus-crypto.c b/target/linux/rtl9617c/files-6.18/drivers/crypto/realtek/rtk-taurus-crypto.c
+index 4fdfd4b6981582b18ead0942e388c8dae8caf91c..d4e0cc06505717c1c1ca7e5ba862535e2c2d85c0 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/crypto/realtek/rtk-taurus-crypto.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/crypto/realtek/rtk-taurus-crypto.c
+@@ -212,6 +212,7 @@ struct rtk_crypto_dev {
+ 	struct mutex hw_lock;	/* serializes clock scaling, KAT, bench & PE handover */
+ 	bool pe_owned;
+ 	bool ready;
++	bool stopping;
+ 	bool last_kat_ok;
+ 	u32 last_kat_us;
+ 
+@@ -1217,18 +1218,30 @@ static int rtk_enqueue_req(struct rtk_crypto_dev *rdev,
+ 	int err;
+ 
+ 	spin_lock_irqsave(&rdev->q_lock, flags);
+-	err = crypto_enqueue_request(&rdev->queue, areq);
++	if (rdev->stopping) {
++		err = -ESHUTDOWN;
++	} else {
++		err = crypto_enqueue_request(&rdev->queue, areq);
++		if (err != -ENOSPC)
++			queue_work(rdev->wq, &rdev->work);
++	}
+ 	spin_unlock_irqrestore(&rdev->q_lock, flags);
+ 
+-	if (err == -ENOSPC) {
++	if (err == -ENOSPC || err == -ESHUTDOWN)
+ 		atomic_dec(&rdev->inflight);
+-		return err;
+-	}
+-
+-	queue_work(rdev->wq, &rdev->work);
+ 	return err;
+ }
+ 
++static void rtk_crypto_stop_queue(struct rtk_crypto_dev *rdev)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&rdev->q_lock, flags);
++	rdev->stopping = true;
++	WRITE_ONCE(rdev->ready, false);
++	spin_unlock_irqrestore(&rdev->q_lock, flags);
++}
++
+ static int rtk_cbc_setkey(struct crypto_skcipher *tfm, const u8 *key,
+ 			  unsigned int keylen)
+ {
+@@ -1572,15 +1585,15 @@ int rtk_crypto_pe_acquire(u32 *rev_out, unsigned long *clk_hz_out)
+ 		return -ENODEV;
+ 	}
+ 
+-	/* Route new ARM requests to fallback before draining the workqueue */
+ 	if (READ_ONCE(rdev->pe_owned)) {
+ 		mutex_unlock(&rtk_crypto_global_lock);
+ 		return -EBUSY;
+ 	}
+-	WRITE_ONCE(rdev->pe_owned, true);
+-	flush_work(&rdev->work);
+-
++	/* Finish the current ARM operation before changing IRQ ownership.
++	 * Queued requests observe pe_owned under hw_lock and use fallback.
++	 */
+ 	mutex_lock(&rdev->hw_lock);
++	WRITE_ONCE(rdev->pe_owned, true);
+ 	if (rdev->irq > 0)
+ 		disable_irq(rdev->irq);
+ 	rtk_hw_init_mode(rdev, false);	/* PROTECT BIT(4)=1, IRQ_CTRL=0xffff */
+@@ -1589,10 +1602,9 @@ int rtk_crypto_pe_acquire(u32 *rev_out, unsigned long *clk_hz_out)
+ 	if (clk_hz_out)
+ 		*clk_hz_out = rdev->clk ? clk_get_rate(rdev->clk) : 100000000UL;
+ 	mutex_unlock(&rdev->hw_lock);
+-	mutex_unlock(&rtk_crypto_global_lock);
+-
+ 	dev_info(rdev->dev,
+ 		 "exclusive ownership handed to PE (ARM crypto routed to fallback)\n");
++	mutex_unlock(&rtk_crypto_global_lock);
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(rtk_crypto_pe_acquire);
+@@ -1614,9 +1626,8 @@ void rtk_crypto_pe_release(void)
+ 	if (rdev->irq > 0)
+ 		enable_irq(rdev->irq);
+ 	mutex_unlock(&rdev->hw_lock);
+-	mutex_unlock(&rtk_crypto_global_lock);
+-
+ 	dev_info(rdev->dev, "exclusive ownership returned from PE to ARM\n");
++	mutex_unlock(&rtk_crypto_global_lock);
+ }
+ EXPORT_SYMBOL_GPL(rtk_crypto_pe_release);
+ 
+@@ -2226,6 +2237,8 @@ static int rtk_crypto_probe(struct platform_device *pdev)
+ 	rdev->hw_key_slots = rtk_probe_key_slots(rdev);
+ 
+ 	rdev->irq = platform_get_irq_optional(pdev, 0);
++	if (rdev->irq < 0 && rdev->irq != -ENXIO)
++		return dev_err_probe(dev, rdev->irq, "failed to get crypto IRQ\n");
+ 	if (rdev->irq > 0) {
+ 		ret = devm_request_irq(dev, rdev->irq, rtk_crypto_isr, 0,
+ 				       dev_name(dev), rdev);
+@@ -2293,15 +2306,20 @@ static int rtk_crypto_probe(struct platform_device *pdev)
+ 	return 0;
+ 
+ err_gcm:
++	rtk_crypto_stop_queue(rdev);
+ 	crypto_unregister_aead(&rdev->aead[0].alg);
+ err_sk:
++	rtk_crypto_stop_queue(rdev);
+ 	crypto_unregister_skcipher(&rdev->skcipher.alg);
+ err_wq:
++	rtk_crypto_stop_queue(rdev);
+ 	destroy_workqueue(rdev->wq);
+ err_irq:
+ 	writel(RTK_IRQ_MASK_ALL, rdev->base + RTK_REG_IRQ_CTRL);
+ 	if (rdev->irq > 0)
+ 		devm_free_irq(dev, rdev->irq, rdev);
++	memzero_explicit(rdev->active_key, sizeof(rdev->active_key));
++	memzero_explicit(rdev->dma_cpu, RTK_DMA_BUF_SZ);
+ 	return ret;
+ }
+ 
+@@ -2311,6 +2329,7 @@ static void rtk_crypto_remove(struct platform_device *pdev)
+ 	int i;
+ 
+ 	debugfs_remove(rdev->debugfs);
++	rtk_crypto_stop_queue(rdev);
+ 
+ 	mutex_lock(&rtk_crypto_global_lock);
+ 	if (rtk_crypto_gdev == rdev)
+@@ -2365,6 +2384,8 @@ static struct platform_driver rtk_crypto_driver = {
+ 	.driver = {
+ 		.name = RTK_CRYPTO_DRV_NAME,
+ 		.of_match_table = rtk_crypto_of_match,
++		/* Existing crypto transforms retain driver-private contexts. */
++		.suppress_bind_attrs = true,
+ 	},
+ };
+ module_platform_driver(rtk_crypto_driver);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/i2c/busses/i2c-taurus.c b/target/linux/rtl9617c/files-6.18/drivers/i2c/busses/i2c-taurus.c
+index 3ec6520acfbe35aae17ffd01941fcbed45923e8e..e0730aa48961d3cfb1af361a765dcf4ac519d2e6 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/i2c/busses/i2c-taurus.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/i2c/busses/i2c-taurus.c
+@@ -6,6 +6,7 @@
+ #include <linux/i2c.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_device.h>
+@@ -55,6 +56,7 @@ enum {
+ 	TAURUS_I2C_STATE_START,
+ 	TAURUS_I2C_STATE_WAITING_FOR_ADDR_1_ACK,
+ 	TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK,
++	TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK,
+ 	TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK,
+ 	TAURUS_I2C_STATE_WAITING_FOR_READ_ACK,
+ };
+@@ -144,6 +146,8 @@ static void taurus_i2c_hw_init(struct taurus_i2c_data *drv_data)
+ {
+ 	u32 reg_biw_cfg;
+ 
++	/* Leave the source masked until a message owns the state machine. */
++	taurus_wr_reg(drv_data, TAURUS_BIW_IE0, 0);
+ 	reg_biw_cfg = taurus_rd_reg(drv_data, TAURUS_BIW_CFG);
+ 
+ 	if (reg_biw_cfg & TAURUS_BIW_CFG_CORE_EN) {
+@@ -165,8 +169,7 @@ static void taurus_i2c_hw_init(struct taurus_i2c_data *drv_data)
+ 
+ 	mdelay(50);
+ 
+-	taurus_wr_reg(drv_data, TAURUS_BIW_IE0, 1);
+-
++	taurus_wr_reg(drv_data, TAURUS_BIW_INT0, TAURUS_BIW_INT_BIT);
+ 	drv_data->state = TAURUS_I2C_STATE_IDLE;
+ }
+ 
+@@ -177,9 +180,12 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
+ 	if (!msg || drv_data->state == TAURUS_I2C_STATE_IDLE)
+ 		return;
+ 
+-	if ((drv_data->bytes_left != 0) &&
+-	    ((drv_data->ack & TAURUS_BIW_ACK_ACK_OUT) ||
+-	     (drv_data->ack & TAURUS_BIW_ACK_AL))) {
++	if ((drv_data->ack & TAURUS_BIW_ACK_AL) ||
++	    ((drv_data->ack & TAURUS_BIW_ACK_ACK_OUT) &&
++	     (drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_ADDR_1_ACK ||
++	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK ||
++	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK ||
++	      drv_data->state == TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK))) {
+ 		if (drv_data->ack & TAURUS_BIW_ACK_AL)
+ 			drv_data->rc = -EAGAIN;
+ 		else
+@@ -207,19 +213,29 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
+ 		}
+ 		fallthrough;
+ 	case TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK:
++		if ((msg->flags & (I2C_M_TEN | I2C_M_RD)) ==
++		    (I2C_M_TEN | I2C_M_RD) && !(msg->flags & I2C_M_NOSTART)) {
++			drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK;
++			taurus_wr_reg(drv_data, TAURUS_BIW_TXR, drv_data->addr1 | 1);
++			taurus_wr_reg(drv_data, TAURUS_BIW_CTRL,
++				      TAURUS_BIW_CTRL_START | TAURUS_BIW_CTRL_WRITE);
++			break;
++		}
++		fallthrough;
++	case TAURUS_I2C_STATE_WAITING_FOR_READ_ADDR_ACK:
+ 		if (msg->flags & I2C_M_RD) {
+ 			drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_READ_ACK;
+ 
+ 			drv_data->bytes_left--;
+ 
+-			if (drv_data->bytes_left || drv_data->nostop)
++			if (drv_data->bytes_left)
+ 				taurus_wr_reg(drv_data, TAURUS_BIW_CTRL,
+ 					      TAURUS_BIW_CTRL_READ);
+ 			else
+ 				taurus_wr_reg(drv_data, TAURUS_BIW_CTRL,
+ 					      TAURUS_BIW_CTRL_READ |
+ 					      TAURUS_BIW_CTRL_ACK_IN |
+-					      TAURUS_BIW_CTRL_STOP);
++					      (drv_data->nostop ? 0 : TAURUS_BIW_CTRL_STOP));
+ 		} else {
+ 			drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_WRITE_ACK;
+ 
+@@ -253,7 +269,7 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
+ 		} else {
+ 			drv_data->msg = NULL;
+ 			drv_data->state = TAURUS_I2C_STATE_IDLE;
+-			drv_data->block = 0;
++			WRITE_ONCE(drv_data->block, 0);
+ 			wake_up(&drv_data->waitq);
+ 		}
+ 		break;
+@@ -280,7 +296,7 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
+ 		} else {
+ 			drv_data->msg = NULL;
+ 			drv_data->state = TAURUS_I2C_STATE_IDLE;
+-			drv_data->block = 0;
++			WRITE_ONCE(drv_data->block, 0);
+ 			wake_up(&drv_data->waitq);
+ 		}
+ 		break;
+@@ -293,7 +309,7 @@ static void taurus_i2c_fsm(struct taurus_i2c_data *drv_data)
+ 		drv_data->msg = NULL;
+ 		drv_data->state = TAURUS_I2C_STATE_IDLE;
+ 
+-		drv_data->block = 0;
++		WRITE_ONCE(drv_data->block, 0);
+ 		wake_up(&drv_data->waitq);
+ 	}
+ }
+@@ -314,16 +330,22 @@ static irqreturn_t taurus_i2c_intr(int irq, void *param)
+ 	taurus_wr_reg(drv_data, TAURUS_BIW_INT0, reg_biw_int0);
+ 
+ 	reg_biw_ctrl = taurus_rd_reg(drv_data, TAURUS_BIW_CTRL);
+-	if (!(reg_biw_ctrl & TAURUS_BIW_CTRL_DONE))
+-		dev_err_ratelimited(&drv_data->adapter.dev,
+-				    "taurus-i2c: no done signal\n");
++	if (!(reg_biw_ctrl & TAURUS_BIW_CTRL_DONE)) {
++		if (drv_data->block)
++			dev_err_ratelimited(&drv_data->adapter.dev,
++					    "taurus-i2c: no done signal\n");
++		goto out;
++	}
+ 	taurus_wr_reg(drv_data, TAURUS_BIW_CTRL, reg_biw_ctrl);
+ 
+-	drv_data->ack = taurus_rd_reg(drv_data, TAURUS_BIW_ACK);
+-
+-	taurus_i2c_fsm(drv_data);
++	if (drv_data->block) {
++		drv_data->ack = taurus_rd_reg(drv_data, TAURUS_BIW_ACK);
++		taurus_i2c_fsm(drv_data);
++	}
+ 
+-	taurus_wr_reg(drv_data, TAURUS_BIW_IE0, 1);
++out:
++	if (drv_data->block)
++		taurus_wr_reg(drv_data, TAURUS_BIW_IE0, TAURUS_BIW_IE_BIT);
+ 
+ 	spin_unlock_irqrestore(&drv_data->lock, flags);
+ 
+@@ -347,7 +369,8 @@ static void taurus_i2c_prepare_for_io(struct taurus_i2c_data *drv_data,
+ 		dir = 1;
+ 
+ 	if (msg->flags & I2C_M_TEN) {
+-		drv_data->addr1 = 0xf0 | (((u32)msg->addr & 0x300) >> 7) | dir;
++		/* Ten-bit reads start with the write-form address and repeat START. */
++		drv_data->addr1 = 0xf0 | (((u32)msg->addr & 0x300) >> 7);
+ 		drv_data->addr2 = (u32)msg->addr & 0xff;
+ 	} else {
+ 		drv_data->addr1 = ((u32)msg->addr & 0x7f) << 1 | dir;
+@@ -358,12 +381,17 @@ static void taurus_i2c_prepare_for_io(struct taurus_i2c_data *drv_data,
+ static void taurus_i2c_wait_for_completion(struct taurus_i2c_data *drv_data)
+ {
+ 	unsigned long time_left, flags;
++	int ret;
+ 
+-	time_left = wait_event_timeout(drv_data->waitq, !drv_data->block,
++	time_left = wait_event_timeout(drv_data->waitq, !READ_ONCE(drv_data->block),
+ 				       drv_data->adapter.timeout);
+ 
+ 	if (!time_left) {
+ 		spin_lock_irqsave(&drv_data->lock, flags);
++		if (!drv_data->block) {
++			spin_unlock_irqrestore(&drv_data->lock, flags);
++			return;
++		}
+ 		taurus_wr_reg(drv_data, TAURUS_BIW_IE0, 0);
+ 		taurus_dump_regs(drv_data);
+ 		drv_data->rc = -ETIMEDOUT;
+@@ -372,13 +400,16 @@ static void taurus_i2c_wait_for_completion(struct taurus_i2c_data *drv_data)
+ 		dev_err(&drv_data->adapter.dev,
+ 			"taurus-i2c: I2C bus locked, block: %d, time_left: %d\n",
+ 			drv_data->block, (int)time_left);
+-		drv_data->block = 0;
++		WRITE_ONCE(drv_data->block, 0);
+ 		spin_unlock_irqrestore(&drv_data->lock, flags);
+ 
+ 		synchronize_irq(drv_data->irq);
+ 
+-		if (drv_data->adapter.bus_recovery_info)
+-			i2c_recover_bus(&drv_data->adapter);
++		if (drv_data->adapter.bus_recovery_info) {
++			ret = i2c_recover_bus(&drv_data->adapter);
++			if (ret)
++				dev_warn(&drv_data->adapter.dev, "bus recovery failed: %d\n", ret);
++		}
+ 
+ 		taurus_i2c_hw_init(drv_data);
+ 	}
+@@ -397,13 +428,11 @@ static int taurus_i2c_execute_msg(struct taurus_i2c_data *drv_data,
+ 
+ 	taurus_i2c_prepare_for_io(drv_data, msg, nostop);
+ 
+-	if (unlikely(msg->flags & I2C_M_NOSTART))
+-		drv_data->state = TAURUS_I2C_STATE_WAITING_FOR_ADDR_2_ACK;
+-	else
+-		drv_data->state = TAURUS_I2C_STATE_START;
+-
+-	drv_data->block = 1;
++	drv_data->state = TAURUS_I2C_STATE_START;
++	WRITE_ONCE(drv_data->block, 1);
++	taurus_wr_reg(drv_data, TAURUS_BIW_INT0, TAURUS_BIW_INT_BIT);
+ 	taurus_i2c_fsm(drv_data);
++	taurus_wr_reg(drv_data, TAURUS_BIW_IE0, TAURUS_BIW_IE_BIT);
+ 
+ 	spin_unlock_irqrestore(&drv_data->lock, flags);
+ 
+@@ -419,7 +448,8 @@ static int taurus_i2c_execute_msg(struct taurus_i2c_data *drv_data,
+ 
+ static u32 taurus_i2c_functionality(struct i2c_adapter *adap)
+ {
+-	return I2C_FUNC_I2C | I2C_FUNC_10BIT_ADDR | I2C_FUNC_SMBUS_EMUL;
++	return I2C_FUNC_I2C | I2C_FUNC_10BIT_ADDR |
++	       (I2C_FUNC_SMBUS_EMUL & ~I2C_FUNC_SMBUS_QUICK);
+ }
+ 
+ static int taurus_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
+@@ -428,21 +458,50 @@ static int taurus_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[],
+ 	struct taurus_i2c_data *drv_data = i2c_get_adapdata(adap);
+ 	int i, rc;
+ 
++	/* Only advertise and accept message formats implemented by the FSM. */
++	for (i = 0; i < num; i++) {
++		if (!msgs[i].len ||
++		    msgs[i].flags & ~(I2C_M_RD | I2C_M_TEN | I2C_M_DMA_SAFE))
++			return -EOPNOTSUPP;
++		if (msgs[i].addr > (msgs[i].flags & I2C_M_TEN ? 0x3ff : 0x7f))
++			return -EINVAL;
++	}
++
+ 	for (i = 0; i < num; i++) {
+ 		rc = taurus_i2c_execute_msg(drv_data, &msgs[i], i < (num - 1));
+-		if (rc)
++		if (rc) {
++			u32 ack;
++			int ret;
++
++			/* Never drive STOP after losing arbitration to another master. */
++			if (rc == -ENXIO &&
++			    (taurus_rd_reg(drv_data, TAURUS_BIW_ACK) & TAURUS_BIW_ACK_BUSY)) {
++				synchronize_irq(drv_data->irq);
++				taurus_wr_reg(drv_data, TAURUS_BIW_CTRL, TAURUS_BIW_CTRL_STOP);
++				ret = readl_poll_timeout(drv_data->reg_base + TAURUS_BIW_ACK,
++						 ack, !(ack & TAURUS_BIW_ACK_BUSY), 10, 100000);
++				if (ret) {
++					if (adap->bus_recovery_info) {
++						ret = i2c_recover_bus(adap);
++						if (ret)
++							dev_warn(&adap->dev,
++								 "bus recovery failed: %d\n", ret);
++					}
++					taurus_i2c_hw_init(drv_data);
++				}
++			}
+ 			return rc;
++		}
+ 	}
+ 
+ 	return num;
+ }
+ 
+-static void taurus_i2c_scl_set(struct gpio_desc *scl, int val)
++static int taurus_i2c_scl_set(struct gpio_desc *scl, int val)
+ {
+ 	if (val)
+-		gpiod_direction_input(scl);
+-	else
+-		gpiod_direction_output(scl, 0);
++		return gpiod_direction_input(scl);
++	return gpiod_direction_output(scl, 0);
+ }
+ 
+ static int taurus_i2c_recover_bus(struct i2c_adapter *adap)
+@@ -467,35 +526,70 @@ static int taurus_i2c_recover_bus(struct i2c_adapter *adap)
+ 	}
+ 
+ 	sda = gpiod_get_optional(dev, "sda", GPIOD_IN);
+-	if (IS_ERR(sda))
++	if (IS_ERR(sda)) {
++		ret = PTR_ERR(sda);
+ 		sda = NULL;
++		goto put_sda;
++	}
+ 
+ 	for (i = 0; i < TAURUS_I2C_RECOVERY_CLOCKS; i++) {
+-		taurus_i2c_scl_set(scl, 0);
++		ret = taurus_i2c_scl_set(scl, 0);
++		if (ret)
++			goto put_sda;
+ 		udelay(TAURUS_I2C_RECOVERY_US);
+-		taurus_i2c_scl_set(scl, 1);
++		ret = taurus_i2c_scl_set(scl, 1);
++		if (ret)
++			goto put_sda;
+ 		udelay(TAURUS_I2C_RECOVERY_US);
+ 	}
+ 
+-	if (!gpiod_get_value_cansleep(scl)) {
+-		ret = -EBUSY;
++	ret = gpiod_get_value_cansleep(scl);
++	if (ret <= 0) {
++		ret = ret ?: -EBUSY;
+ 		goto put_sda;
+ 	}
+ 
+ 	if (sda) {
+-		taurus_i2c_scl_set(scl, 0);
+-		gpiod_direction_output(sda, 0);
++		ret = taurus_i2c_scl_set(scl, 0);
++		if (ret)
++			goto put_sda;
++		ret = gpiod_direction_output(sda, 0);
++		if (ret)
++			goto put_sda;
+ 		udelay(TAURUS_I2C_RECOVERY_US);
+-		taurus_i2c_scl_set(scl, 1);
++		ret = taurus_i2c_scl_set(scl, 1);
++		if (ret)
++			goto put_sda;
+ 		udelay(TAURUS_I2C_RECOVERY_US);
+-		gpiod_direction_input(sda);
++		/* A released SCL must actually be high before generating STOP. */
++		ret = gpiod_get_value_cansleep(scl);
++		if (ret <= 0) {
++			ret = ret ?: -EBUSY;
++			goto put_sda;
++		}
++		ret = gpiod_direction_input(sda);
++		if (ret)
++			goto put_sda;
+ 		udelay(TAURUS_I2C_RECOVERY_US);
++		ret = gpiod_get_value_cansleep(sda);
++		if (ret <= 0) {
++			ret = ret ?: -EBUSY;
++			goto put_sda;
++		}
+ 	}
+ 	ret = 0;
+ 
+ put_sda:
+-	if (sda)
++	/* Release both open-drain lines even if recovery failed mid-pulse. */
++	if (sda) {
++		restore_ret = gpiod_direction_input(sda);
++		if (!ret)
++			ret = restore_ret;
+ 		gpiod_put(sda);
++	}
++	restore_ret = gpiod_direction_input(scl);
++	if (!ret)
++		ret = restore_ret;
+ 	gpiod_put(scl);
+ restore:
+ 	restore_ret = pinctrl_select_state(drv_data->pinctrl,
+@@ -572,6 +666,9 @@ static int taurus_i2c_of_config(struct taurus_i2c_data *drv_data,
+ 		drv_data->bus_freq = TAURUS_I2C_DEFAULT_BUS_FREQ;
+ 	else
+ 		drv_data->bus_freq = bus_freq;
++	if (!drv_data->bus_freq || drv_data->bus_freq > drv_data->ref_freq / 5 ||
++	    drv_data->ref_freq / (5 * drv_data->bus_freq) > 65536U)
++		return -EINVAL;
+ 	if ((drv_data->bus_freq != TAURUS_I2C_DEFAULT_BUS_FREQ) &&
+ 	    (drv_data->bus_freq != TAURUS_I2C_FM_BUS_FREQ) &&
+ 	    (drv_data->bus_freq != TAURUS_I2C_HSM_BUS_FREQ))
+@@ -619,8 +716,11 @@ static int taurus_i2c_probe(struct platform_device *pd)
+ 	drv_data->state = TAURUS_I2C_STATE_INVALID;
+ 
+ 	drv_data->clk = devm_clk_get(&pd->dev, NULL);
+-	if (!IS_ERR(drv_data->clk))
+-		clk_prepare_enable(drv_data->clk);
++	if (IS_ERR(drv_data->clk))
++		return dev_err_probe(&pd->dev, PTR_ERR(drv_data->clk), "failed to get I2C clock\n");
++	rc = clk_prepare_enable(drv_data->clk);
++	if (rc)
++		return dev_err_probe(&pd->dev, rc, "failed to enable I2C clock\n");
+ 
+ 	rc = taurus_i2c_of_config(drv_data, &pd->dev);
+ 	if (rc)
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/bosa/bosa.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/bosa/bosa.c
+index 3d1ef143d3ccc4fb7eae9ef698b3213cacdf23ef..d0516921338f60d7a65c498caadb810cb73d4016 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/bosa/bosa.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/bosa/bosa.c
+@@ -263,6 +263,8 @@ static int rtl_bosa_calibration_required(const struct rtl_bosa_profile *profile,
+ 			end = (size_t)op->offset + 1;
+ 			break;
+ 		case RTL_BOSA_CAL_RANGE:
++			if (op->last < op->first)
++				return -EINVAL;
+ 			end = (size_t)op->offset + op->last - op->first + 1;
+ 			break;
+ 		default:
+@@ -455,6 +457,13 @@ static int rtl_bosa_configure(struct rtl_bosa *bosa)
+ 	ret = rtl_bosa_read(bosa, 0x6e, &tx);
+ 	if (!ret && tx & BIT(6))
+ 		ret = -EIO;
++
++restore:
++	restore = rtl_bosa_write(bosa, 0x7f, page);
++	if (restore)
++		dev_warn(&bosa->client->dev, "BOSA page restore failed: %d\n", restore);
++	if (!ret)
++		ret = restore;
+ 	if (!ret) {
+ 		bosa->configured = true;
+ 		dev_info(&bosa->client->dev,
+@@ -462,10 +471,6 @@ static int rtl_bosa_configure(struct rtl_bosa *bosa)
+ 			 bosa->profile->name, bosa->eeprom,
+ 			 rtl_bosa_calibration_name(bosa->calibration), bosa->writes);
+ 	}
+-restore:
+-	restore = rtl_bosa_write(bosa, 0x7f, page);
+-	if (!ret)
+-		ret = restore;
+ unlock:
+ 	if (ret)
+ 		bosa->configured = false;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe.h b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe.h
+index 2ea59ca371c5280accba7e7867db84849c51ff1e..2d18167982c9d3ca04afd76cb8896be8a207b77d 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe.h
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe.h
+@@ -21,6 +21,7 @@ int rtl_fe_add_port(struct rtl_fe *fe, struct net_device *netdev,
+ 		    unsigned int llid);
+ void rtl_fe_remove_port(struct rtl_fe *fe, struct net_device *netdev);
+ int rtl_fe_flush_port(struct rtl_fe *fe, struct net_device *netdev);
++int rtl_fe_detach_wifi_port(struct rtl_fe *fe, struct net_device *netdev);
+ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
+ 			 unsigned int id);
+ int rtl_fe_wifi_peer_route(struct rtl_fe *fe, struct net_device *netdev,
+@@ -65,6 +66,12 @@ static inline int rtl_fe_flush_port(struct rtl_fe *fe, struct net_device *netdev
+ 	return 0;
+ }
+ 
++static inline int rtl_fe_detach_wifi_port(struct rtl_fe *fe,
++					 struct net_device *netdev)
++{
++	return 0;
++}
++
+ static inline int rtl_fe_add_wifi_port(struct rtl_fe *fe,
+ 				       struct net_device *netdev,
+ 				       unsigned int id)
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_main.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_main.c
+index f263c7c34b6dc724fa6b40a62146aa19a98fa1cf..053d3df5895dc08bec0259b2d4cfa900e3abc368 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_main.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_main.c
+@@ -82,7 +82,8 @@ static const unsigned int rtl_fe_saved_regs[] = {
+ 	RTL_FE_KEY_PROFILE(7), RTL_FE_PARSER_CFG,
+ 	RTL_FE_ACTION_GROUP(0), RTL_FE_ACTION_GROUP(1), RTL_FE_ACTION_GROUP(2),
+ 	RTL_FE_ACTION_GROUP(3), RTL_FE_ACTION_GROUP(4),
+-	RTL_L2TM_ES_CTRL, RTL_L2TM_ES_SCH_CFG0(13), RTL_L2TM_ES_VOQ3_0_W(13),
++	RTL_L2TM_ES_CTRL, RTL_L2TM_ES_SCH_CFG0(12),
++	RTL_L2TM_ES_SCH_CFG0(13), RTL_L2TM_ES_VOQ3_0_W(13),
+ 	RTL_NI_GLB_NIRX_L3FE_DEMUX_CFG0,
+ 	RTL_FE_TPID0, RTL_FE_TPID1, RTL_FE_TPID2,
+ 	RTL_FE_PPP_PROTOCOL0, RTL_FE_PPP_PROTOCOL1, RTL_FE_CONTROL,
+@@ -2707,6 +2708,7 @@ static void rtl_fe_rule_key(const struct rtl_fe_rule *data,
+ static bool rtl_fe_port_ready(const struct rtl_fe_port *port)
+ {
+ 	return !port->retired && port->bindings && tc_can_offload(port->netdev) &&
++	       (port->source != FE_SOURCE_WIFI || port->wifi_id) &&
+ 	       (port->source != FE_SOURCE_PON || port->fe->pon_attached);
+ }
+ 
+@@ -3190,8 +3192,11 @@ static int rtl_fe_install_tunnel(struct rtl_fe *fe,
+ 	key.gre_ack = data->tunnel_gre_ack;
+ 	ether_addr_copy(key.outer_smac, data->source);
+ 	ether_addr_copy(key.outer_dmac, data->destination);
+-	if (data->tunnel_type == RTL_FE_DUAL_TYPE_VXLAN && data->tunnel_dport)
+-		rtl_fe_tunnel_vxlan_dport_ensure(fe, data->tunnel_dport);
++	if (data->tunnel_type == RTL_FE_DUAL_TYPE_VXLAN && data->tunnel_dport) {
++		ret = rtl_fe_tunnel_vxlan_dport_ensure(fe, data->tunnel_dport);
++		if (ret)
++			return ret;
++	}
+ 	key.cls_profile = data->input->source == FE_SOURCE_PON ? 0 : 1;
+ 	key.param_hash = data->tunnel_decap ? 0 : rtl_fe_interface_value(flow);
+ 	if (data->tunnel_type == RTL_FE_DUAL_TYPE_IP4INIP6 ||
+@@ -3220,14 +3225,16 @@ static int rtl_fe_install_tunnel(struct rtl_fe *fe,
+ 	}
+ 
+ 	if (binding->need_cls_program) {
+-		ret = rtl_fe_install_tunnel_cls(fe, data, binding);
++		/* Mark the reserved pair before the first hardware write. A
++		 * failed write may have armed part of the pair, so rollback
++		 * must disarm it before returning any tunnel resources.
++		 */
++		ret = rtl_fe_tunnel_flow_mark_cls(fe, flow->dual_index);
+ 		if (ret)
+ 			return ret;
+-		ret = rtl_fe_tunnel_flow_mark_cls(fe, flow->dual_index);
+-		if (ret) {
+-			rtl_fe_cls_clear_pair(fe, binding->cls_index);
++		ret = rtl_fe_install_tunnel_cls(fe, data, binding);
++		if (ret)
+ 			return ret;
+-		}
+ 	}
+ 
+ 	return 0;
+@@ -3636,16 +3643,16 @@ static int rtl_fe_block_cb(enum tc_setup_type type, void *type_data, void *priv)
+ static int rtl_fe_flush_locked(struct rtl_fe *fe, struct rtl_fe_port *port)
+ {
+ 	struct rtl_fe_flow *flow, *next;
+-	int ret;
++	int ret = 0, err;
+ 
+ 	list_for_each_entry_safe(flow, next, &fe->flows, list) {
+ 		if (flow->input != port && flow->output != port)
+ 			continue;
+-		ret = rtl_fe_delete(fe, flow);
+-		if (ret)
+-			return ret;
++		err = rtl_fe_delete(fe, flow);
++		if (err && !ret)
++			ret = err;
+ 	}
+-	return 0;
++	return ret;
+ }
+ 
+ static void rtl_fe_block_release(void *priv)
+@@ -3768,6 +3775,7 @@ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
+ 			 unsigned int id)
+ {
+ 	struct rtl_fe_port *port;
++	struct rtl_fe_flow *flow;
+ 	int ret;
+ 
+ 	if (!fe)
+@@ -3776,6 +3784,15 @@ int rtl_fe_add_wifi_port(struct rtl_fe *fe, struct net_device *netdev,
+ 	mutex_lock(&fe->lock);
+ 	port = rtl_fe_port_find(fe, netdev);
+ 	if (port) {
++		/* Do not change the identity of a port with outstanding flows. */
++		if (port->wifi_id != id) {
++			list_for_each_entry(flow, &fe->flows, list) {
++				if (flow->input == port || flow->output == port) {
++					mutex_unlock(&fe->lock);
++					return -EBUSY;
++				}
++			}
++		}
+ 		port->wifi_id = id;
+ 		port->llid = id;
+ 		netdev->hw_features |= NETIF_F_HW_TC;
+@@ -3910,6 +3927,28 @@ int rtl_fe_flush_port(struct rtl_fe *fe, struct net_device *netdev)
+ 	return ret;
+ }
+ 
++int rtl_fe_detach_wifi_port(struct rtl_fe *fe, struct net_device *netdev)
++{
++	struct rtl_fe_port *port;
++	int ret = 0;
++
++	if (!fe)
++		return 0;
++
++	mutex_lock(&fe->lock);
++	port = rtl_fe_port_find(fe, netdev);
++	if (port && port->source == FE_SOURCE_WIFI) {
++		/* Keep block bindings across DOWN/UP, but stop new offloads. */
++		port->wifi_id = 0;
++		rtl_fe_wifi_forget_port(fe, port);
++		ret = rtl_fe_flush_locked(fe, port);
++		if (ret)
++			fe->error = ret;
++	}
++	mutex_unlock(&fe->lock);
++	return ret;
++}
++
+ int rtl_fe_set_itu_paths(struct rtl_fe *fe, struct net_device *netdev,
+ 			 const struct rtl_itu_paths *paths)
+ {
+@@ -3974,9 +4013,16 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
+ 		if (ret)
+ 			return ret;
+ 	}
++	/* A failed delete may outlive a successful hardware restore. */
++	if (!list_empty(&fe->flows))
++		return -EBUSY;
+ 	ret = rtl_fe_prepare(fe);
+ 	if (ret) {
+-		rtl_fe_restore(fe);
++		int restore_ret = rtl_fe_restore(fe);
++
++		if (restore_ret)
++			dev_err(fe->dev, "FE prepare failed: %d, restore failed: %d\n",
++				ret, restore_ret);
+ 		return ret;
+ 	}
+ 
+@@ -4010,16 +4056,16 @@ static int rtl_fe_enable_locked(struct rtl_fe *fe)
+ static int rtl_fe_flush_source_locked(struct rtl_fe *fe, unsigned int source)
+ {
+ 	struct rtl_fe_port *port;
+-	int ret;
++	int ret = 0, err;
+ 
+ 	list_for_each_entry(port, &fe->ports, list) {
+ 		if (port->source != source)
+ 			continue;
+-		ret = rtl_fe_flush_locked(fe, port);
+-		if (ret)
+-			return ret;
++		err = rtl_fe_flush_locked(fe, port);
++		if (err && !ret)
++			ret = err;
+ 	}
+-	return 0;
++	return ret;
+ }
+ 
+ int rtl_fe_pon_attach(struct rtl_fe *fe, bool attach)
+@@ -4882,10 +4928,12 @@ void rtl_fe_destroy(struct rtl_fe *fe)
+ 	struct rtl_fe_dest_mac *dm, *dm_next;
+ 	struct rtl_fe_flow *flow, *flow_next;
+ 	struct rtl_fe_port *port, *next;
++	int ret;
+ 
+ 	if (!fe)
+ 		return;
+ 
++	rtl_fe_napt6_unpublish(fe);
+ 	debugfs_remove_recursive(fe->debugfs);
+ 	unregister_netdevice_notifier(&fe->netdev_nb);
+ 	unregister_netevent_notifier(&fe->neigh_nb);
+@@ -4893,13 +4941,17 @@ void rtl_fe_destroy(struct rtl_fe *fe)
+ 	rtl_fe_mcast_l3_stop(fe->mcast_l3);
+ 	rtl_fe_bridge_stop(fe->bridge);
+ 	mutex_lock(&fe->lock);
+-	rtl_fe_disable_locked(fe);
++	ret = rtl_fe_disable_locked(fe);
+ 	mutex_unlock(&fe->lock);
++	if (ret)
++		dev_err(fe->dev, "FE teardown failed: %d; hardware quiescence not confirmed\n",
++			ret);
++	/* No retry or accounting work may access the managers after exit. */
++	disable_delayed_work_sync(&fe->age_work);
++	disable_delayed_work_sync(&fe->cleanup_work);
++	disable_delayed_work_sync(&fe->acct_work);
+ 	rtl_fe_cls_exit(fe);
+ 	rtl_fe_napt6_exit(fe);
+-	cancel_delayed_work_sync(&fe->cleanup_work);
+-	cancel_delayed_work_sync(&fe->acct_work);
+-	cancel_delayed_work_sync(&fe->age_work);
+ 	if (fe->mirror_enabled) {
+ 		mutex_lock(&fe->lock);
+ 		fe->mirror_enabled = false;
+@@ -4917,7 +4969,10 @@ void rtl_fe_destroy(struct rtl_fe *fe)
+ 		list_del_init(&flow->bridge_list);
+ 		list_del_init(&flow->mcast_l3_list);
+ 		list_del(&flow->list);
+-		kfree(flow);
++		if (flow->hashed)
++			rhashtable_remove_fast(&fe->cookies, &flow->node,
++					       rtl_fe_flow_params);
++		kfree_rcu(flow, rcu);
+ 	}
+ 	list_for_each_entry_safe(dm, dm_next, &fe->dest_macs, list) {
+ 		list_del(&dm->list);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_mcast_l3.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_mcast_l3.c
+index 96e8bc797f72b030429277247cd1f6755dc47ff7..0c7c7471482590bcddf0968c3a432ec6560c56cc 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_mcast_l3.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_mcast_l3.c
+@@ -173,6 +173,8 @@ struct rtl_fe_mcast_l3 {
+ 	atomic_t route_count;
+ 	atomic_t epoch;
+ 	atomic_t flush;
++	atomic_t desynced;
++	bool ready;
+ 	bool stopping;
+ 	u64 learned;
+ 	u64 updates;
+@@ -354,6 +356,18 @@ static void rtl_fe_mcast_l3_detach_route_flows(struct rtl_fe *fe,
+ 	r->mfc->mfc_flags &= ~MFC_OFFLOAD;
+ }
+ 
++/* A missing topology event invalidates the shadow routing table. */
++static void rtl_fe_mcast_l3_desync(struct rtl_fe_mcast_l3 *l3)
++{
++	if (!atomic_xchg(&l3->desynced, 1)) {
++		atomic_inc(&l3->epoch);
++		atomic_set(&l3->flush, 1);
++		pr_warn_ratelimited("rtl9617c: L3 multicast shadow state lost; disabling L3 offload until reinit\n");
++	}
++	if (READ_ONCE(l3->ready) && !READ_ONCE(l3->stopping))
++		mod_delayed_work(system_wq, &l3->work, 0);
++}
++
+ static void rtl_fe_mcast_l3_process_event(struct rtl_fe_mcast_l3 *l3,
+ 					  struct rtl_fe_mcast_l3_ev *ev)
+ {
+@@ -366,8 +380,10 @@ static void rtl_fe_mcast_l3_process_event(struct rtl_fe_mcast_l3 *l3,
+ 					       ev->vif_index);
+ 		if (!vif) {
+ 			vif = kzalloc(sizeof(*vif), GFP_KERNEL);
+-			if (!vif)
++			if (!vif) {
++				rtl_fe_mcast_l3_desync(l3);
+ 				break;
++			}
+ 			vif->family = ev->family;
+ 			vif->tb_id = ev->tb_id;
+ 			vif->vif_index = ev->vif_index;
+@@ -399,8 +415,10 @@ static void rtl_fe_mcast_l3_process_event(struct rtl_fe_mcast_l3 *l3,
+ 			ev->mfc = NULL;
+ 		} else {
+ 			r = kzalloc(sizeof(*r), GFP_KERNEL);
+-			if (!r)
++			if (!r) {
++				rtl_fe_mcast_l3_desync(l3);
+ 				break;
++			}
+ 			r->family = ev->family;
+ 			r->tb_id = ev->tb_id;
+ 			r->mfc = ev->mfc;
+@@ -674,7 +692,8 @@ static int rtl_fe_mcast_l3_learn(struct rtl_fe_mcast_l3 *l3,
+ 	unsigned int active_flows = 0;
+ 	int ret;
+ 
+-	if (!rtl_fe_mcast_hw_enabled() || !fe->enabled || !fe->mcast ||
++	if (atomic_read(&l3->desynced) || READ_ONCE(l3->stopping) ||
++	    !rtl_fe_mcast_hw_enabled() || !fe->enabled || !fe->mcast ||
+ 	    pkt->epoch != (u32)atomic_read(&l3->epoch))
+ 		return -EAGAIN;
+ 
+@@ -906,6 +925,7 @@ static void rtl_fe_mcast_l3_reconcile(struct rtl_fe_mcast_l3 *l3,
+ 	u8 in_vlan_cnt = 0;
+ 
+ 	if (flow->deleting || !meta || !meta->route || flush ||
++	    atomic_read(&l3->desynced) ||
+ 	    !rtl_fe_mcast_hw_enabled() || !fe->enabled ||
+ 	    flow->input->retired || flow->output->retired ||
+ 	    (meta->pon_gem &&
+@@ -985,7 +1005,13 @@ static void rtl_fe_mcast_l3_work(struct work_struct *work)
+ 
+ 	list_for_each_entry_safe(ev, ev_next, &local_ev, list) {
+ 		list_del(&ev->list);
+-		rtl_fe_mcast_l3_process_event(l3, ev);
++		if (atomic_read(&l3->desynced)) {
++			if (ev->mfc)
++				mr_cache_put(ev->mfc);
++			kfree(ev);
++		} else {
++			rtl_fe_mcast_l3_process_event(l3, ev);
++		}
+ 	}
+ 
+ 	list_for_each_entry_safe(flow, next, &fe->mcast_l3_flows,
+@@ -1022,6 +1048,7 @@ static void rtl_fe_mcast_l3_work(struct work_struct *work)
+ 		queue_delayed_work(system_wq, &l3->work, HZ);
+ }
+ 
++#if defined(CONFIG_IP_MROUTE) || defined(CONFIG_IPV6_MROUTE)
+ static void rtl_fe_mcast_l3_enqueue_pkt(struct rtl_fe_mcast_l3 *l3,
+ 					const struct rtl_fe_mcast_l3_pkt *pkt)
+ {
+@@ -1062,6 +1089,8 @@ static bool rtl_fe_mcast_l3_extract_ports(struct sk_buff *skb,
+ 	return true;
+ }
+ 
++#endif
++
+ static unsigned int rtl_fe_mcast_l3_hook_v4(void *priv, struct sk_buff *skb,
+ 					    const struct nf_hook_state *state)
+ {
+@@ -1071,7 +1100,9 @@ static unsigned int rtl_fe_mcast_l3_hook_v4(void *priv, struct sk_buff *skb,
+ 	const struct rtl9617c_bridge_frame *ext;
+ 	const struct iphdr *iph;
+ 
+-	if (!rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
++	if (!READ_ONCE(l3->ready) || READ_ONCE(l3->stopping) ||
++	    atomic_read(&l3->desynced) ||
++	    !rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
+ 	    !rtl_fe_has_bindings(l3->fe) || !atomic_read(&l3->route_count))
+ 		return NF_ACCEPT;
+ 	if (!state->in || !state->out || skb_is_gso(skb) ||
+@@ -1122,7 +1153,9 @@ static unsigned int rtl_fe_mcast_l3_hook_v6(void *priv, struct sk_buff *skb,
+ 	const struct ipv6hdr *ip6h;
+ 	unsigned int i;
+ 
+-	if (!rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
++	if (!READ_ONCE(l3->ready) || READ_ONCE(l3->stopping) ||
++	    atomic_read(&l3->desynced) ||
++	    !rtl_fe_mcast_hw_enabled() || !rtl_fe_is_enabled(l3->fe) ||
+ 	    !rtl_fe_has_bindings(l3->fe) || !atomic_read(&l3->route_count))
+ 		return NF_ACCEPT;
+ 	if (!state->in || !state->out || skb_is_gso(skb) ||
+@@ -1173,7 +1206,7 @@ static int rtl_fe_mcast_l3_fib_event(struct notifier_block *nb,
+ 	struct fib_notifier_info *info = ptr;
+ 	struct rtl_fe_mcast_l3_ev *ev;
+ 
+-	if (READ_ONCE(l3->stopping))
++	if (READ_ONCE(l3->stopping) || atomic_read(&l3->desynced))
+ 		return NOTIFY_DONE;
+ 	if (info->family != RTNL_FAMILY_IPMR &&
+ 	    info->family != RTNL_FAMILY_IP6MR)
+@@ -1191,8 +1224,10 @@ static int rtl_fe_mcast_l3_fib_event(struct notifier_block *nb,
+ 	}
+ 
+ 	ev = kzalloc(sizeof(*ev), GFP_ATOMIC);
+-	if (!ev)
++	if (!ev) {
++		rtl_fe_mcast_l3_desync(l3);
+ 		return NOTIFY_DONE;
++	}
+ 
+ 	ev->event = event;
+ 	ev->family = info->family;
+@@ -1218,16 +1253,37 @@ static int rtl_fe_mcast_l3_fib_event(struct notifier_block *nb,
+ 	spin_lock_bh(&l3->ev_lock);
+ 	list_add_tail(&ev->list, &l3->events);
+ 	spin_unlock_bh(&l3->ev_lock);
+-	mod_delayed_work(system_wq, &l3->work, 0);
++	if (READ_ONCE(l3->ready))
++		mod_delayed_work(system_wq, &l3->work, 0);
+ 	return NOTIFY_DONE;
+ }
+ 
++static void rtl_fe_mcast_l3_discard_events(struct rtl_fe_mcast_l3 *l3)
++{
++	struct rtl_fe_mcast_l3_ev *ev, *next;
++	LIST_HEAD(events);
++
++	spin_lock_bh(&l3->ev_lock);
++	list_splice_init(&l3->events, &events);
++	spin_unlock_bh(&l3->ev_lock);
++	list_for_each_entry_safe(ev, next, &events, list) {
++		list_del(&ev->list);
++		if (ev->mfc)
++			mr_cache_put(ev->mfc);
++		kfree(ev);
++	}
++}
++
+ static void rtl_fe_mcast_l3_fib_aborted(struct notifier_block *nb)
+ {
+ 	struct rtl_fe_mcast_l3 *l3 = container_of(nb, struct rtl_fe_mcast_l3,
+ 						  fib_nb);
+ 
+-	rtl_fe_mcast_l3_invalidate(l3->fe, true);
++	/* A failed initial FIB dump may be retried; drop its stale events. */
++	if (!READ_ONCE(l3->ready))
++		rtl_fe_mcast_l3_discard_events(l3);
++	else
++		rtl_fe_mcast_l3_desync(l3);
+ }
+ 
+ static int rtl_fe_mcast_l3_netdev_event(struct notifier_block *nb,
+@@ -1306,9 +1362,10 @@ static int rtl_fe_mcast_l3_show(struct seq_file *s, void *unused)
+ 
+ 	rtnl_lock();
+ 	mutex_lock(&fe->lock);
+-	seq_printf(s, "enabled=%u mcast_hw=%u routes=%d learned=%llu updates=%llu rejects=%llu drops=%llu\n",
++	seq_printf(s, "enabled=%u mcast_hw=%u desynced=%d routes=%d learned=%llu updates=%llu rejects=%llu drops=%llu\n",
+ 		   fe->enabled, rtl_fe_mcast_hw_enabled(),
+-		   atomic_read(&l3->route_count), l3->learned, l3->updates,
++		   atomic_read(&l3->desynced), atomic_read(&l3->route_count),
++		   l3->learned, l3->updates,
+ 		   l3->rejects, l3->drops);
+ 
+ 	list_for_each_entry(vif, &l3->vifs, list) {
+@@ -1439,13 +1496,19 @@ struct rtl_fe_mcast_l3 *rtl_fe_mcast_l3_start(struct rtl_fe *fe)
+ 	if (ret)
+ 		goto err_netdev;
+ 
++	WRITE_ONCE(l3->ready, true);
++	mod_delayed_work(system_wq, &l3->work, 0);
+ 	return l3;
+ 
+ err_netdev:
++	WRITE_ONCE(l3->stopping, true);
+ 	unregister_netdevice_notifier(&l3->netdev_nb);
+ err_nf:
++	WRITE_ONCE(l3->stopping, true);
+ 	nf_unregister_net_hooks(&init_net, l3->hooks, ARRAY_SIZE(l3->hooks));
+ err_free:
++	cancel_delayed_work_sync(&l3->work);
++	rtl_fe_mcast_l3_discard_events(l3);
+ 	kfree(l3);
+ 	return ERR_PTR(ret);
+ }
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.c
+index 6757e03a77e1714a7db29085448863eb24e0a6eb..d9e85376762bb53782f8a0d0fac1086eef5578f7 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.c
+@@ -261,6 +261,22 @@ int rtl_fe_napt6_prefix_add(struct rtl_fe *fe, u64 prefix,
+ 		if (!n->prefixes[i].refs ||
+ 		    n->prefixes[i].prefix != prefix)
+ 			continue;
++		if (n->prefixes[i].refs == U16_MAX) {
++			ret = -EOVERFLOW;
++			goto unlock;
++		}
++		/* A failed final delete may have partially cleared this slot. */
++		{
++			u64 hw_prefix;
++
++			ret = rtl_fe_napt6_prefix_read(fe, i, &hw_prefix);
++			if (ret)
++				goto unlock;
++			if (hw_prefix != prefix) {
++				ret = -EIO;
++				goto unlock;
++			}
++		}
+ 		n->prefixes[i].refs++;
+ 		*index = i;
+ 		ret = 0;
+@@ -653,16 +669,22 @@ int rtl_fe_napt6_init(struct rtl_fe *fe)
+ 	return 0;
+ }
+ 
++/* Serialize with any parameter-triggered reload before teardown. */
++void rtl_fe_napt6_unpublish(struct rtl_fe *fe)
++{
++	mutex_lock(&rtl_fe_napt6_reg_lock);
++	if (rtl_fe_napt6_fe == fe)
++		rtl_fe_napt6_fe = NULL;
++	mutex_unlock(&rtl_fe_napt6_reg_lock);
++}
++
+ void rtl_fe_napt6_exit(struct rtl_fe *fe)
+ {
+ 	struct rtl_fe_napt6 *n;
+ 
+ 	if (!fe || !fe->napt6)
+ 		return;
+-	mutex_lock(&rtl_fe_napt6_reg_lock);
+-	if (rtl_fe_napt6_fe == fe)
+-		rtl_fe_napt6_fe = NULL;
+-	mutex_unlock(&rtl_fe_napt6_reg_lock);
++	rtl_fe_napt6_unpublish(fe);
+ 	n = fe->napt6;
+ 	fe->napt6 = NULL;
+ 	mutex_destroy(&n->lock);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.h b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.h
+index 1c8c06beed5428104fcd0934f68ef23420c907b3..aa838e4be73071f40786d185ce0f722b98617993 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.h
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_napt6.h
+@@ -118,6 +118,7 @@ struct rtl_fe_napt6 {
+ };
+ 
+ int rtl_fe_napt6_init(struct rtl_fe *fe);
++void rtl_fe_napt6_unpublish(struct rtl_fe *fe);
+ void rtl_fe_napt6_exit(struct rtl_fe *fe);
+ void rtl_fe_napt6_debugfs_init(struct rtl_fe *fe);
+ bool rtl_fe_napt6_mode_enabled(void);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.c
+index 8529ce11c180495d0637831969f6992796297596..305811dd46fb3ed679a18526c4974aff3849cb17 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.c
+@@ -1619,7 +1619,8 @@ static bool rtl_fe_tunnel_session_match(const struct rtl_fe_tunnel_session *s,
+ 					const struct rtl_fe_tunnel_key *key,
+ 					size_t addr_len)
+ {
+-	if (!s->active || s->type != key->type || s->decap != key->decap)
++	if (!s->active || s->retiring || s->type != key->type ||
++	    s->decap != key->decap)
+ 		return false;
+ 	if (memcmp(s->src, key->src, addr_len) ||
+ 	    memcmp(s->dst, key->dst, addr_len))
+@@ -1658,7 +1659,7 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
+ 	unsigned int i, phys, cls_slot = 0, cls_index = 0;
+ 	struct rtl_fe_tunnel *t;
+ 	size_t addr_len;
+-	int ret;
++	int ret, cleanup;
+ 
+ 	if (!fe || !fe->tunnel)
+ 		return -ENODEV;
+@@ -1744,6 +1745,7 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
+ 	}
+ 
+ 	t->sessions[i].active = true;
++	t->sessions[i].retiring = true; /* reserved, not yet shareable */
+ 	t->sessions[i].decap = key->decap;
+ 	t->sessions[i].two_slot_content = two_slots;
+ 	t->sessions[i].type = key->type;
+@@ -1804,6 +1806,9 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
+ 		}
+ 	}
+ 
++	mutex_lock(&t->lock);
++	t->sessions[i].retiring = false;
++	mutex_unlock(&t->lock);
+ 	binding->dual_index = i;
+ 	binding->hash_eif = RTL_FE_DUAL_HASH_EIF_BASE + i;
+ 	binding->phys_eif = phys;
+@@ -1812,7 +1817,22 @@ int rtl_fe_tunnel_flow_get(struct rtl_fe *fe,
+ 	return 0;
+ 
+ err_clear_ctrl:
+-	rtl_fe_dual_control_free(fe, i);
++	/* Hardware writes may have partially succeeded. Keep ownership until
++	 * all entries have been cleared, even with clear_on_free disabled.
++	 */
++	mutex_lock(&t->lock);
++	cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTROL, i);
++	if (!cleanup)
++		cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, i);
++	if (!cleanup && two_slots)
++		cleanup = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, i + 1);
++	mutex_unlock(&t->lock);
++	if (cleanup) {
++		dev_err_ratelimited(fe->dev,
++			"tunnel slot %u quarantined after setup failure: %d (cleanup %d)\n",
++			i, ret, cleanup);
++		return ret;
++	}
+ err_free_eif:
+ 	rtl_fe_eif_free(fe, RTL_FE_DUAL_HASH_EIF_BASE + i);
+ err_unreserve:
+@@ -1891,7 +1911,6 @@ void rtl_fe_tunnel_flow_cls_cleared(struct rtl_fe *fe, unsigned int dual_index)
+ {
+ 	struct rtl_fe_tunnel *t;
+ 	struct rtl_fe_tunnel_session *s;
+-	unsigned int cls_slot;
+ 
+ 	if (!fe || !fe->tunnel || dual_index >= RTL_FE_DUAL_CONTROL_ENTRIES)
+ 		return;
+@@ -1899,13 +1918,9 @@ void rtl_fe_tunnel_flow_cls_cleared(struct rtl_fe *fe, unsigned int dual_index)
+ 	t = fe->tunnel;
+ 	mutex_lock(&t->lock);
+ 	s = &t->sessions[dual_index];
+-	if (s->active && s->cls_active) {
+-		cls_slot = (s->cls_index % RTL_FE_CLS_KEY_PROFILE_ENTRIES) / 2;
+-		if (s->cls_profile < RTL_FE_DUAL_CLS_PROFILES &&
+-		    cls_slot < RTL_FE_DUAL_CLS_PAIR_SLOTS)
+-			__clear_bit(cls_slot, t->cls_pairs[s->cls_profile]);
++	/* Keep the pair reserved until the entire session is released. */
++	if (s->active && s->cls_active)
+ 		s->cls_active = false;
+-	}
+ 	mutex_unlock(&t->lock);
+ }
+ 
+@@ -1937,17 +1952,17 @@ int rtl_fe_tunnel_flow_put(struct rtl_fe *fe, unsigned int dual_index)
+ 		mutex_unlock(&t->lock);
+ 		return -EBUSY;
+ 	}
++	s->retiring = true;
+ 	two_slots = s->two_slot_content;
++	/* Keep all reservations until every hardware clear succeeds. */
++	ret = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTROL, dual_index);
++	if (!ret)
++		ret = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, dual_index);
++	if (!ret && two_slots)
++		ret = rtl_fe_dual_hw_clear(fe, RTL_FE_DUAL_SEL_CONTENT, dual_index + 1);
+ 	mutex_unlock(&t->lock);
+-
+-	ret = rtl_fe_tunnel_release(fe, dual_index, dual_index);
+ 	if (ret)
+ 		return ret;
+-	if (two_slots && dual_index + 1 < RTL_FE_DUAL_CONTENT_ENTRIES) {
+-		ret = rtl_fe_dual_content_free(fe, dual_index + 1);
+-		if (ret && ret != -ENOENT)
+-			return ret;
+-	}
+ 
+ 	ret = rtl_fe_eif_free(fe, RTL_FE_DUAL_HASH_EIF_BASE + dual_index);
+ 	if (ret && ret != -ENOENT)
+@@ -1955,6 +1970,14 @@ int rtl_fe_tunnel_flow_put(struct rtl_fe *fe, unsigned int dual_index)
+ 
+ 	mutex_lock(&t->lock);
+ 	s = &t->sessions[dual_index];
++	__clear_bit(dual_index, t->control);
++	memset(&t->control_slot[dual_index], 0, sizeof(t->control_slot[0]));
++	__clear_bit(dual_index, t->content);
++	memset(&t->content_slot[dual_index], 0, sizeof(t->content_slot[0]));
++	if (two_slots) {
++		__clear_bit(dual_index + 1, t->content);
++		memset(&t->content_slot[dual_index + 1], 0, sizeof(t->content_slot[0]));
++	}
+ 	if (s->decap && s->cls_profile < RTL_FE_DUAL_CLS_PROFILES) {
+ 		unsigned int cls_slot =
+ 			(s->cls_index % RTL_FE_CLS_KEY_PROFILE_ENTRIES) / 2;
+@@ -2057,8 +2080,10 @@ int rtl_fe_tunnel_vxlan_dport_ensure(struct rtl_fe *fe, u16 dport)
+ 		    t->vxlan_dports[i] == RTL_FE_L3PP_VXLAN_DPORT_DFT)
+ 			slot = i;
+ 	}
+-	if (slot < 0)
+-		slot = RTL_FE_L3PP_VXLAN_DPORT_SLOTS - 1;
++	if (slot < 0) {
++		mutex_unlock(&t->lock);
++		return -ENOSPC;
++	}
+ 	t->vxlan_dports[slot] = dport;
+ 	rtl_fe_vxlan_write_dports_locked(fe);
+ 	mutex_unlock(&t->lock);
+@@ -2373,7 +2398,7 @@ static int rtl_fe_dual_parse_type(const char *token, unsigned int *type)
+  * and Control to zero, FMR to 0xffffffff) unless clear_on_free=0; the DS-Lite
+  * and 6RD flow parser is only active when the dual_hdr module parameter is set.
+  */
+-static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
++static ssize_t rtl_fe_dual_debugfs_write_locked(struct file *file,
+ 					 const char __user *ubuf,
+ 					 size_t count, loff_t *ppos)
+ {
+@@ -2432,6 +2457,35 @@ static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
+ 	if (!token || kstrtouint(token, 0, &index))
+ 		return -EINVAL;
+ 
++	/* FE lock serializes debug mutations against normal flow installation. */
++	mutex_lock(&t->lock);
++	if (sysfs_streq(cmd, "content-free") || sysfs_streq(cmd, "content-raw")) {
++		ret = index >= RTL_FE_DUAL_CONTENT_ENTRIES ? -EINVAL :
++		      t->content_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
++	} else if (sysfs_streq(cmd, "control-free") || sysfs_streq(cmd, "control-raw") ||
++		   sysfs_streq(cmd, "control-set")) {
++		ret = index >= RTL_FE_DUAL_CONTROL_ENTRIES ? -EINVAL :
++		      t->control_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
++	} else if (sysfs_streq(cmd, "fmr-free") || sysfs_streq(cmd, "fmr-set")) {
++		ret = index >= RTL_FE_DUAL_FMR_ENTRIES ? -EINVAL :
++		      t->fmr_slot[index].owner != RTL_FE_DUAL_OWNER_DEBUGFS ? -EBUSY : 0;
++		if (!ret && fe->enabled)
++			ret = -EBUSY;
++	} else if (sysfs_streq(cmd, "eif-alloc") || sysfs_streq(cmd, "eif-free") ||
++		   sysfs_streq(cmd, "vxlan-dport") || sysfs_streq(cmd, "vxlan-sport-range") ||
++		   sysfs_streq(cmd, "ecn-check") || sysfs_streq(cmd, "6rd-remap") ||
++		   sysfs_streq(cmd, "mapt-cfg")) {
++		ret = fe->enabled ? -EBUSY : 0;
++		for (i = 0; !ret && i < RTL_FE_DUAL_CONTROL_ENTRIES; i++)
++			if (t->sessions[i].active)
++				ret = -EBUSY;
++	} else {
++		ret = 0;
++	}
++	mutex_unlock(&t->lock);
++	if (ret)
++		goto failed;
++
+ 	if (sysfs_streq(cmd, "content-free")) {
+ 		if (rtl_fe_dual_token(&cursor))
+ 			return -EINVAL;
+@@ -2738,6 +2792,20 @@ failed:
+ 	return ret;
+ }
+ 
++static ssize_t rtl_fe_dual_debugfs_write(struct file *file,
++					const char __user *ubuf,
++					size_t count, loff_t *ppos)
++{
++	struct seq_file *s = file->private_data;
++	struct rtl_fe *fe = s->private;
++	ssize_t ret;
++
++	mutex_lock(&fe->lock);
++	ret = rtl_fe_dual_debugfs_write_locked(file, ubuf, count, ppos);
++	mutex_unlock(&fe->lock);
++	return ret;
++}
++
+ static int rtl_fe_dual_open(struct inode *inode, struct file *file)
+ {
+ 	return single_open(file, rtl_fe_dual_show, inode->i_private);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.h b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.h
+index e01c20e78428f036e4891ed00a8610f2aa755d22..c190a6336322e68062a5676e5944d49700b119db 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.h
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/fe/fe_tunnel.h
+@@ -230,6 +230,7 @@ struct rtl_fe_eif_slot {
+ 
+ struct rtl_fe_tunnel_session {
+ 	bool active;
++	bool retiring;
+ 	bool decap;
+ 	bool two_slot_content;	/* true for hdr_len > 64 (e.g. IPv6 VXLAN) */
+ 	enum rtl_fe_dual_type type;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni.h b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni.h
+index a7727f82464c104616f772748acb04675d0ee1f7..ca8705d50b03acef36a18908117d1d09f54bf0dc 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni.h
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni.h
+@@ -334,7 +334,33 @@ struct rtl9617c_ni_port {
+ 	bool fixed_link;
+ };
+ 
++struct rtl_ni_eee_state {
++	bool eee_enabled;
++	bool tx_lpi_enabled;
++	u32 tx_lpi_timer;
++	bool mac_lpi_active;
++};
++
++struct rtl_ni_tbf_rollback {
++	u32 l2[2];
++	u32 l3[2];
++	bool l2_pending;
++	bool l3_pending;
++};
++
++struct rtl_ni_qos_state {
++	bool fc_inited;
++	unsigned long police_cookie[RTL_NI_PORTS];
++	bool police_active[RTL_NI_PORTS];
++	u32 tbf_handle[RTL_NI_PORTS];
++	struct rtl_ni_tbf_rollback tbf_rollback[RTL_NI_PORTS];
++	u32 ets_handle[RTL_NI_PORTS];
++	u32 ets_parent[RTL_NI_PORTS];
++	struct rtl_ni_eee_state eee[RTL_NI_PORTS];
++};
++
+ struct rtl9617c_ni {
++	struct rtl_ni_qos_state qos;
+ 	struct device *dev;
+ 	void __iomem *base;
+ 	struct regmap *regs;
+@@ -363,6 +389,8 @@ struct rtl9617c_ni {
+ 	struct net_device __rcu *rx_dev[RTL_NI_PORTS];
+ 	struct rtl9617c_ni_endpoint __rcu *pon;
+ 	struct rtl9617c_ni_wifi_endpoint __rcu *wifi[RTL_NI_WIFI_IDS + 1];
++	/* RTNL protected: never recycle IDs with uncertain hardware ownership. */
++	bool wifi_id_quarantined[RTL_NI_WIFI_IDS + 1];
+ 	struct rtl_ni_wifi_radio wifi_radio[RTL_NI_WIFI_RADIOS];
+ 	u8 mac[ETH_ALEN];
+ 	bool serdes_on;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_dma.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_dma.c
+index b4f89c235bed28682ce1a5728a45eab94e71c131..6eca4d00ff9e529b256505410317bd27e39550a7 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_dma.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_dma.c
+@@ -1056,8 +1056,13 @@ int rtl_ni_dma_start(struct rtl_ni_dma *dma)
+ 
+ 	for (i = 0; i < dma->num_rings; i++) {
+ 		ret = rtl_ni_dma_ring_start(dma, &dma->rings[i]);
+-		if (ret)
++		if (ret) {
++			/* Global DMA is still disabled; undo partial VP setup. */
++			while (i)
++				writel(0, rtl_ni_dma_vp(dma, &dma->rings[--i]) +
++				       DMA_VP_ENABLE);
+ 			return ret;
++		}
+ 		ss_mask |= BIT(dma->rings[i].vp);
+ 	}
+ 
+@@ -1398,8 +1403,9 @@ int rtl_ni_dma_prepare_skb(struct sk_buff *skb,
+ 	}
+ 
+ 	len = frame->raw_payload ? skb->len : max(skb->len, DMA_MIN_FRAME);
+-	len += prefix;
+-	if (len > max_len)
++	if (prefix && !frame->prefix)
++		return -EINVAL;
++	if (len > max_len || prefix > max_len - len)
+ 		return -EMSGSIZE;
+ 
+ 	if (!frame->raw_payload && !prefix &&
+@@ -1466,9 +1472,11 @@ int rtl_ni_dma_ring_xmit(struct rtl_ni_dma *dma, struct rtl_ni_dma_ring *ring,
+ 		return -EMSGSIZE;
+ 
+ 	len = frame->raw_payload ? skb->len : max(skb->len, DMA_MIN_FRAME);
+-	len += prefix;
+-	if (len > max_len)
++	if (prefix && !frame->prefix)
++		return -EINVAL;
++	if (len > max_len || prefix > max_len - len)
+ 		return -EMSGSIZE;
++	len += prefix;
+ 
+ 	if (use_sg) {
+ 		unsigned int nr_frags = skb_shinfo(skb)->nr_frags;
+@@ -1517,11 +1525,9 @@ int rtl_ni_dma_ring_xmit(struct rtl_ni_dma *dma, struct rtl_ni_dma_ring *ring,
+ 		memset(buf, 0, RTL_NI_DMA_HDR_LEN);
+ 	if (unlikely(prefix))
+ 		memcpy(buf + RTL_NI_DMA_HDR_LEN, frame->prefix, prefix);
+-	if (!skb_is_nonlinear(skb))
+-		memcpy(buf + RTL_NI_DMA_HDR_LEN + prefix, skb->data, skb->len);
+-	else
+-		skb_copy_bits(skb, 0, buf + RTL_NI_DMA_HDR_LEN + prefix,
+-			      skb->len);
++	ret = skb_copy_bits(skb, 0, buf + RTL_NI_DMA_HDR_LEN + prefix, skb->len);
++	if (ret)
++		return ret;
+ 	if (unlikely(len > prefix + skb->len))
+ 		memset(buf + RTL_NI_DMA_HDR_LEN + prefix + skb->len, 0,
+ 		       len - prefix - skb->len);
+@@ -1678,9 +1684,13 @@ void rtl_ni_dma_wifi_vp_stop(struct rtl_ni_dma *dma, unsigned int vp)
+ 	if (readl(reg + DMA_VP_ENABLE) & DMA_VP_ENABLE_EN) {
+ 		target = readl(reg + DMA_VP_WRITE) &
+ 			 (RTL_NI_WIFI_UPLINK_ENTRIES - 1);
+-		readl_poll_timeout(reg + DMA_VP_READ, hw,
+-				   (hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)) == target,
+-				   10, 100000);
++		if (readl_poll_timeout(reg + DMA_VP_READ, hw,
++				       (hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)) == target,
++				       10, 100000))
++			dev_err_ratelimited(dma->dev,
++					    "WFO VP %u drain timeout: read=%u target=%u\n",
++					    vp, (unsigned int)(hw & (RTL_NI_WIFI_UPLINK_ENTRIES - 1)),
++					    target);
+ 		usleep_range(1000, 2000);
+ 	}
+ 
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_mib.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_mib.c
+index 9bc037bb09d56e64d160cf8bc602adecc84b0f09..94ce1ff2a25163ea5966bdf636bb8284d2db4fd9 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_mib.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_mib.c
+@@ -170,7 +170,7 @@ static int rtl_ni_ge_read_cnt_ro(struct rtl9617c_ni *ni, u32 access_reg,
+ 	return 0;
+ }
+ 
+-static void rtl_ni_ge_snapshot_read(struct rtl9617c_ni *ni, unsigned int port,
++static int rtl_ni_ge_snapshot_read(struct rtl9617c_ni *ni, unsigned int port,
+ 				    u64 v[16])
+ {
+ 	static const u8 rx_ids[10] = {
+@@ -180,17 +180,21 @@ static void rtl_ni_ge_snapshot_read(struct rtl9617c_ni *ni, unsigned int port,
+ 		0x00, 0x01, 0x02, 0x07, 0x08, 0x18,
+ 	};
+ 	unsigned int i;
++	int ret;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(rx_ids); i++) {
+-		if (rtl_ni_ge_read_cnt_ro(ni, RTL_NI_RXMIB_ACCESS, port,
+-					  rx_ids[i], &v[i]))
+-			v[i] = 0;
++		ret = rtl_ni_ge_read_cnt_ro(ni, RTL_NI_RXMIB_ACCESS, port,
++					   rx_ids[i], &v[i]);
++		if (ret)
++			return ret;
+ 	}
+ 	for (i = 0; i < ARRAY_SIZE(tx_ids); i++) {
+-		if (rtl_ni_ge_read_cnt_ro(ni, RTL_NI_TXMIB_ACCESS, port,
+-					  tx_ids[i], &v[10 + i]))
+-			v[10 + i] = 0;
++		ret = rtl_ni_ge_read_cnt_ro(ni, RTL_NI_TXMIB_ACCESS, port,
++					   tx_ids[i], &v[10 + i]);
++		if (ret)
++			return ret;
+ 	}
++	return 0;
+ }
+ 
+ static int rtl_ni_p6_read_cnt(struct rtl9617c_ni *ni, u32 cnt_id, u64 *val)
+@@ -222,10 +226,12 @@ static int rtl_ni_mib_p6_update_locked(struct rtl9617c_ni *ni)
+ 
+ 	lockdep_assert_held(&ni->mib_lock);
+ 
+-	regmap_update_bits(ni->regs, RTL_NI_XGE_MAC_CFG_COM,
+-			   RTL_NI_XGE_MAC_CFG_COM_CLR_ON_RD |
+-			   RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN,
+-			   RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN);
++	ret = regmap_update_bits(ni->regs, RTL_NI_XGE_MAC_CFG_COM,
++				 RTL_NI_XGE_MAC_CFG_COM_CLR_ON_RD |
++				 RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN,
++				 RTL_NI_XGE_MAC_CFG_COM_RT_MIB_EN);
++	if (ret)
++		return ret;
+ 
+ 	for (id = 0; id < RTL_NI_XGE_MIB_COUNTERS; id++) {
+ 		u64 raw, delta;
+@@ -394,12 +400,15 @@ int rtl_ni_mib_port_stats64(struct rtl9617c_ni *ni, unsigned int port,
+ {
+ 	struct rtl_ni_mib_stats_cache *c;
+ 	u64 v[16];
++	int ret;
+ 
+ 	if (!ni || !stats || (port >= RTL_NI_GE_PORTS && port != RTL_NI_PORT_PON))
+ 		return -EINVAL;
+ 
+ 	lockdep_assert_held(&ni->mib_lock);
+-	rtl_ni_ge_snapshot_read(ni, port, v);
++	ret = rtl_ni_ge_snapshot_read(ni, port, v);
++	if (ret)
++		return ret;
+ 	rtl_ni_mib_record_ge(port, v);
+ 	c = &rtl_ni_stats_cache[port];
+ 	*stats = c->stats;
+@@ -418,7 +427,9 @@ int rtl_ni_mib_update(struct rtl9617c_ni *ni, unsigned int port)
+ 		return -EINVAL;
+ 
+ 	lockdep_assert_held(&ni->mib_lock);
+-	rtl_ni_ge_snapshot_read(ni, port, pre);
++	ret = rtl_ni_ge_snapshot_read(ni, port, pre);
++	if (ret)
++		return ret;
+ 	ret = rtl_ni_mib_read_raw(ni, port, raw);
+ 	if (ret)
+ 		return ret;
+@@ -429,7 +440,9 @@ int rtl_ni_mib_update(struct rtl9617c_ni *ni, unsigned int port)
+ 	if (rtl_ni_stats_cache[port].ge_clr_on_rd) {
+ 		rtl_ni_mib_record_ge(port, pre);
+ 	} else {
+-		rtl_ni_ge_snapshot_read(ni, port, post);
++		ret = rtl_ni_ge_snapshot_read(ni, port, post);
++		if (ret)
++			return ret;
+ 		rtl_ni_mib_record_ge(port, post);
+ 	}
+ 
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c
+index f267fdd37e4333b0f2df24b080b1163828c895ee..db54a6bf161f1061f6cf0c25f80a587cc3811684 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qm.c
+@@ -1900,7 +1900,7 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
+ 				       val & RTL_QM_PHY_PORT_INIT_DONE,
+ 				       1, 100000);
+ 	if (ret)
+-		return ret;
++		goto err_drain;
+ 
+ 	rtl_ni_qm_drain_slots(ni);
+ 	rtl_ni_rmw(ni, RTL_QM_RMU0_CTRL, RTL_QM_RMU0_RX_EN, 0);
+@@ -1958,7 +1958,7 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
+ 
+ 	ret = rtl_ni_qm_deepq(ni);
+ 	if (ret)
+-		return ret;
++		goto err_drain;
+ 
+ 	for (c = 0; c < qm->num_rxq; c++) {
+ 		struct rtl_ni_rxq *rxq = &qm->rxq[c];
+@@ -1990,18 +1990,18 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
+ 	rtl_ni_write(ni, RTL_QM_HDM_WRITE_PROTECT, 0);
+ 	ret = rtl_ni_qm_lan_dq_wait_flush(ni);
+ 	if (ret)
+-		return ret;
++		goto err_drain;
+ 
+ 	for (i = 0; i < 16; i++) {
+ 		ret = rtl_ni_qm_attribute(ni, i, 0);
+ 		if (ret)
+-			return ret;
++			goto err_drain;
+ 	}
+ 	for (c = 0; c < qm->num_rxq; c++) {
+ 		ret = rtl_ni_qm_attribute(ni, QM_ATTRIBUTE_CPU_ENTRY + c,
+ 					  QM_ATTRIBUTE_CPU);
+ 		if (ret)
+-			return ret;
++			goto err_drain;
+ 	}
+ 
+ 	rtl_ni_rmw(ni, RTL_QM_AXIM2_CONFIG,
+@@ -2142,6 +2142,9 @@ int rtl_ni_qm_start(struct rtl9617c_ni *ni)
+ 	return 0;
+ 
+ err_drain:
++	/* Match the normal stop ordering before returning DMA buffers. */
++	rtl_ni_qm_stop(ni);
++	usleep_range(1000, 2000);
+ 	rtl_ni_qm_drain_slots(ni);
+ 	return ret;
+ }
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qos.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qos.c
+index 699a08400d96b7db9b49f67c3f40995a30b5c06f..582c8939e32e3d8a3c159f2c9684ad286694a103 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qos.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_qos.c
+@@ -74,24 +74,6 @@
+ #define POL_CTRL0_IPG_MASK		GENMASK(10, 6)
+ #define POL_CTRL0_UPDATE_MODE		BIT(13)
+ 
+-struct rtl_ni_eee_state {
+-	bool eee_enabled;
+-	bool tx_lpi_enabled;
+-	u32 tx_lpi_timer;
+-	bool mac_lpi_active;
+-};
+-
+-struct rtl_ni_qos_state {
+-	bool fc_inited;
+-	unsigned long police_cookie[NI_MAX_PORT_SLOTS];
+-	bool police_active[NI_MAX_PORT_SLOTS];
+-	u32 tbf_handle[NI_MAX_PORT_SLOTS];
+-	u32 ets_handle[NI_MAX_PORT_SLOTS];
+-	u32 ets_parent[NI_MAX_PORT_SLOTS];
+-	struct rtl_ni_eee_state eee[NI_MAX_PORT_SLOTS];
+-};
+-
+-static struct rtl_ni_qos_state qos_st;
+ static DEFINE_MUTEX(qos_lock);
+ 
+ static int l2te_wait_clear(struct rtl9617c_ni *ni, u32 reg)
+@@ -111,7 +93,7 @@ void rtl_ni_fc_ext_init(struct rtl9617c_ni *ni)
+ {
+ 	unsigned int i;
+ 
+-	if (!ni || qos_st.fc_inited)
++	if (!ni || ni->qos.fc_inited)
+ 		return;
+ 
+ 	/* Note: L2TE_CB_GLB_THRSH (0x2dcc) & L2TE_FC_GLB_TIMER (0x2914) stay
+@@ -124,7 +106,7 @@ void rtl_ni_fc_ext_init(struct rtl9617c_ni *ni)
+ 			     RXMUX_FC_THRSH_SDK_DFT);
+ 
+ 	rtl_ni_write(ni, RTL_NI_XGE6_RXPAUSE_CFG, XGE6_RXPAUSE_THRSH_DFT);
+-	qos_st.fc_inited = true;
++	ni->qos.fc_inited = true;
+ }
+ 
+ static void rtl_ni_ge_set_pause_quanta(struct rtl9617c_ni *ni, unsigned int id,
+@@ -220,7 +202,7 @@ void rtl_ni_eee_sync_link(struct rtl9617c_ni_port *port)
+ 	ndev = port->dev;
+ 
+ 	mutex_lock(&qos_lock);
+-	es = &qos_st.eee[port->id];
++	es = &port->ni->qos.eee[port->id];
+ 	active = es->mac_lpi_active;
+ 	if (ndev && ndev->phydev)
+ 		active = ndev->phydev->enable_tx_lpi &&
+@@ -243,7 +225,7 @@ int rtl_ni_eee_get(struct net_device *dev, struct ethtool_keee *eee)
+ 		u32 cfg0;
+ 
+ 		mutex_lock(&qos_lock);
+-		eee->tx_lpi_timer = qos_st.eee[port->id].tx_lpi_timer;
++		eee->tx_lpi_timer = port->ni->qos.eee[port->id].tx_lpi_timer;
+ 		if (rtl_ni_is_ge(port->id)) {
+ 			cfg0 = rtl_ni_read(port->ni,
+ 					   RTL_NI_PORT_EEE_LPI_CFG0(port->id));
+@@ -270,7 +252,7 @@ int rtl_ni_eee_set(struct net_device *dev, struct ethtool_keee *eee)
+ 
+ 	if (port->id < NI_MAX_PORT_SLOTS) {
+ 		mutex_lock(&qos_lock);
+-		es = &qos_st.eee[port->id];
++		es = &port->ni->qos.eee[port->id];
+ 		es->eee_enabled = eee->eee_enabled;
+ 		es->tx_lpi_enabled = eee->tx_lpi_enabled;
+ 		es->tx_lpi_timer = eee->tx_lpi_timer;
+@@ -296,8 +278,8 @@ int rtl_ni_mac_enable_tx_lpi(struct phylink_config *config, u32 timer,
+ 	port = netdev_priv(to_net_dev(config->dev));
+ 	mutex_lock(&qos_lock);
+ 	if (port->id < NI_MAX_PORT_SLOTS) {
+-		qos_st.eee[port->id].mac_lpi_active = true;
+-		qos_st.eee[port->id].tx_lpi_timer = timer;
++		port->ni->qos.eee[port->id].mac_lpi_active = true;
++		port->ni->qos.eee[port->id].tx_lpi_timer = timer;
+ 	}
+ 	rtl_ni_ge_apply_eee_hw(port->ni, port->id, true, timer);
+ 	mutex_unlock(&qos_lock);
+@@ -315,7 +297,7 @@ void rtl_ni_mac_disable_tx_lpi(struct phylink_config *config)
+ 	port = netdev_priv(to_net_dev(config->dev));
+ 	mutex_lock(&qos_lock);
+ 	if (port->id < NI_MAX_PORT_SLOTS)
+-		qos_st.eee[port->id].mac_lpi_active = false;
++		port->ni->qos.eee[port->id].mac_lpi_active = false;
+ 	rtl_ni_ge_apply_eee_hw(port->ni, port->id, false, 0);
+ 	mutex_unlock(&qos_lock);
+ }
+@@ -331,7 +313,7 @@ static void te_shaper_pack_words(bool enable, u64 rate_kbps, u32 burst_bytes,
+ 		rate_m = div_u64(rate_kbps, 1000ULL);
+ 		rate_k = (u32)(rate_kbps - (u64)rate_m * 1000ULL);
+ 		min_bs = max_t(u32, 1U, (rate_m + 511U) >> 9);
+-		bs = clamp_t(u32, DIV_ROUND_UP(burst_bytes ?: 65536U, 256U),
++		bs = clamp_t(u32, DIV_ROUND_UP_ULL((u64)(burst_bytes ?: 65536U), 256U),
+ 			     min_bs, 0xfffU);
+ 		if (FIELD_GET(TE_SHP_STATE_MASK, old_data1) ==
+ 		    TE_SHP_STATE_ENABLE)
+@@ -482,7 +464,7 @@ static int l3te_port_shaper_set_locked(struct rtl9617c_ni *ni,
+ 	return l2te_wait_clear(ni, RTL_L3TE_SHP_PORT_ACCESS);
+ }
+ 
+-static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
++static int l2te_port_policer_set_locked(struct rtl9617c_ni *ni, unsigned int port_id,
+ 				 bool enable, u64 cir_kbps, u64 pir_kbps,
+ 				 u32 burst_bytes)
+ {
+@@ -498,11 +480,11 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
+ 	pir_m = min_t(u64, div_u64(pir_kbps, 1000ULL), 0xffffU);
+ 	pir_k = min_t(u64, pir_kbps - (u64)pir_m * 1000ULL, 0x3ffU);
+ 	min_bs = max_t(u32, 1U, (max(cir_m, pir_m) + 511U) >> 9);
+-	cbs = clamp_t(u32, DIV_ROUND_UP(burst_bytes ?: 4096U, 256U),
++	cbs = clamp_t(u32, DIV_ROUND_UP_ULL((u64)(burst_bytes ?: 4096U), 256U),
+ 		      min_bs, 0xfffU);
+ 	pbs = cbs;
+ 
+-	mutex_lock(&qos_lock);
++	lockdep_assert_held(&qos_lock);
+ 	ret = l2te_wait_clear(ni, RTL_L2TE_POL_PORT_ACCESS);
+ 	if (ret)
+ 		goto out;
+@@ -532,7 +514,6 @@ static int l2te_port_policer_set(struct rtl9617c_ni *ni, unsigned int port_id,
+ 		   FIELD_PREP(POL_CTRL0_TYPE_MASK, type) |
+ 		   FIELD_PREP(POL_CTRL0_IPG_MASK, 20));
+ out:
+-	mutex_unlock(&qos_lock);
+ 	return ret;
+ }
+ 
+@@ -580,57 +561,116 @@ static bool ni_port_uses_lan_dq(struct rtl9617c_ni *ni, unsigned int port_id)
+ 	       (rtl_ni_is_ge(port_id) || port_id == RTL_NI_PORT_P6);
+ }
+ 
++/* Restore only the affected port rows, not shared shaper enable bits. */
++static int te_shaper_restore_locked(struct rtl9617c_ni *ni, unsigned int id,
++				    bool l3, const u32 words[2])
++{
++	u32 access = l3 ? RTL_L3TE_SHP_PORT_ACCESS : RTL_L2TE_SHP_PORT_ACCESS;
++	u32 data0 = l3 ? RTL_L3TE_SHP_PORT_DATA0 : RTL_L2TE_SHP_PORT_DATA0;
++	u32 data1 = l3 ? RTL_L3TE_SHP_PORT_DATA1 : RTL_L2TE_SHP_PORT_DATA1;
++	int ret;
++
++	lockdep_assert_held(&qos_lock);
++	ret = l2te_wait_clear(ni, access);
++	if (ret)
++		return ret;
++	rtl_ni_write(ni, data0, words[0]);
++	rtl_ni_write(ni, data1, words[1]);
++	rtl_ni_write(ni, access, L2TE_ACC_BUSY | L2TE_ACC_RBW_WRITE | id);
++	return l2te_wait_clear(ni, access);
++}
++
++static int qos_tbf_restore_locked(struct rtl9617c_ni_port *port)
++{
++	struct rtl_ni_tbf_rollback *rb = &port->ni->qos.tbf_rollback[port->id];
++	int ret = 0, err;
++
++	if (rb->l3_pending) {
++		err = te_shaper_restore_locked(port->ni, NI_LAN_DQ_PORT(port->id),
++					       true, rb->l3);
++		if (!err)
++			rb->l3_pending = false;
++		else
++			ret = err;
++	}
++	if (rb->l2_pending) {
++		err = te_shaper_restore_locked(port->ni, port->id, false, rb->l2);
++		if (!err)
++			rb->l2_pending = false;
++		else if (!ret)
++			ret = err;
++	}
++	if (ret)
++		dev_err_ratelimited(port->ni->dev,
++				    "port %u TBF rollback incomplete: %d\n",
++				    port->id, ret);
++	return ret;
++}
++
+ static int qos_setup_tbf(struct rtl9617c_ni_port *port,
+ 			 struct tc_tbf_qopt_offload *tbf)
+ {
+ 	struct rtl9617c_ni *ni = port->ni;
+-	u64 kbps;
+-	int ret = 0, ret_l3 = 0;
++	struct rtl_ni_tbf_rollback *rb;
++	bool enable, l3;
++	u64 kbps = 0;
++	u32 burst = 0;
++	int ret;
+ 
+ 	if (!tbf || port->id >= NI_MAX_PORT_SLOTS || tbf->parent != TC_H_ROOT)
+ 		return -EOPNOTSUPP;
++	if (tbf->command != TC_TBF_REPLACE && tbf->command != TC_TBF_DESTROY)
++		return -EOPNOTSUPP;
++
++	enable = tbf->command == TC_TBF_REPLACE;
++	if (enable) {
++		kbps = div_u64(tbf->replace_params.rate.rate_bytes_ps, 125);
++		if (!kbps || kbps > 65535999ULL)
++			return -EOPNOTSUPP;
++		burst = tbf->replace_params.max_size;
++	}
+ 
+ 	mutex_lock(&qos_lock);
+-	switch (tbf->command) {
+-	case TC_TBF_REPLACE:
+-		kbps = max_t(u64,
+-			     div_u64(tbf->replace_params.rate.rate_bytes_ps * 8ULL,
+-				     1000ULL),
+-			     1ULL);
+-		ret = l2te_port_shaper_set_locked(ni, port->id, true, kbps,
+-						  tbf->replace_params.max_size);
++	rb = &port->ni->qos.tbf_rollback[port->id];
++	/* Never overwrite a snapshot needed to recover a failed transaction. */
++	ret = qos_tbf_restore_locked(port);
++	if (ret)
++		goto out;
++	if (!enable && port->ni->qos.tbf_handle[port->id] != tbf->handle)
++		goto out;
++
++	l3 = ni_port_uses_lan_dq(ni, port->id);
++	ret = l2te_port_shaper_read_locked(ni, port->id, &rb->l2[0], &rb->l2[1]);
++	if (ret)
++		goto out;
++	if (l3) {
++		ret = l3te_port_shaper_read_locked(ni, NI_LAN_DQ_PORT(port->id),
++						  &rb->l3[0], &rb->l3[1]);
+ 		if (ret)
+-			break;
+-		if (ni_port_uses_lan_dq(ni, port->id)) {
+-			ret = l3te_port_shaper_set_locked(ni,
+-							  NI_LAN_DQ_PORT(port->id),
+-							  true, kbps,
+-							  tbf->replace_params.max_size);
+-			if (ret) {
+-				if (!qos_st.tbf_handle[port->id])
+-					l2te_port_shaper_set_locked(ni, port->id,
+-								    false, 0, 0);
+-				break;
+-			}
+-		}
+-		qos_st.tbf_handle[port->id] = tbf->handle;
+-		break;
+-	case TC_TBF_DESTROY:
+-		if (qos_st.tbf_handle[port->id] != tbf->handle)
+-			break;
+-		qos_st.tbf_handle[port->id] = 0;
+-		ret = l2te_port_shaper_set_locked(ni, port->id, false, 0, 0);
+-		if (ni_port_uses_lan_dq(ni, port->id))
+-			ret_l3 = l3te_port_shaper_set_locked(ni,
+-							     NI_LAN_DQ_PORT(port->id),
+-							     false, 0, 0);
+-		if (!ret)
+-			ret = ret_l3;
+-		break;
+-	default:
+-		ret = -EOPNOTSUPP;
+-		break;
++			goto out;
+ 	}
++
++	/* An indirect write timeout is ambiguous: assume the row changed. */
++	rb->l2_pending = true;
++	ret = l2te_port_shaper_set_locked(ni, port->id, enable, kbps, burst);
++	if (ret)
++		goto rollback;
++	if (l3) {
++		rb->l3_pending = true;
++		ret = l3te_port_shaper_set_locked(ni, NI_LAN_DQ_PORT(port->id),
++						  enable, kbps, burst);
++		if (ret)
++			goto rollback;
++	}
++
++	rb->l2_pending = false;
++	rb->l3_pending = false;
++	port->ni->qos.tbf_handle[port->id] = enable ? tbf->handle : 0;
++	goto out;
++
++rollback:
++	qos_tbf_restore_locked(port);
++out:
+ 	mutex_unlock(&qos_lock);
+ 	return ret;
+ }
+@@ -646,8 +686,8 @@ static int qos_setup_mqprio(struct rtl9617c_ni_port *port,
+ 	/* Weight 0 = Strict Priority across all 8 hardware VoQs */
+ 	mutex_lock(&qos_lock);
+ 	if (port->id < NI_MAX_PORT_SLOTS) {
+-		qos_st.ets_handle[port->id] = 0;
+-		qos_st.ets_parent[port->id] = 0;
++		port->ni->qos.ets_handle[port->id] = 0;
++		port->ni->qos.ets_parent[port->id] = 0;
+ 	}
+ 	l2tm_es_set_weights(port->ni, port->id, weights);
+ 	mutex_unlock(&qos_lock);
+@@ -704,7 +744,7 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
+ 	mutex_lock(&qos_lock);
+ 	switch (ets->command) {
+ 	case TC_ETS_REPLACE: {
+-		u32 tbf_h = qos_st.tbf_handle[port->id];
++		u32 tbf_h = port->ni->qos.tbf_handle[port->id];
+ 
+ 		if (ets->parent != TC_H_ROOT &&
+ 		    (!tbf_h || ets->parent != TC_H_MAKE(tbf_h, 1))) {
+@@ -715,17 +755,17 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
+ 		if (ret)
+ 			break;
+ 		l2tm_es_set_weights(port->ni, port->id, weights);
+-		qos_st.ets_handle[port->id] = ets->handle;
+-		qos_st.ets_parent[port->id] = ets->parent;
++		port->ni->qos.ets_handle[port->id] = ets->handle;
++		port->ni->qos.ets_parent[port->id] = ets->parent;
+ 		break;
+ 	}
+ 	case TC_ETS_DESTROY:
+-		if (!qos_st.ets_handle[port->id] ||
+-		    ets->handle != qos_st.ets_handle[port->id] ||
+-		    ets->parent != qos_st.ets_parent[port->id])
++		if (!port->ni->qos.ets_handle[port->id] ||
++		    ets->handle != port->ni->qos.ets_handle[port->id] ||
++		    ets->parent != port->ni->qos.ets_parent[port->id])
+ 			break;
+-		qos_st.ets_handle[port->id] = 0;
+-		qos_st.ets_parent[port->id] = 0;
++		port->ni->qos.ets_handle[port->id] = 0;
++		port->ni->qos.ets_parent[port->id] = 0;
+ 		l2tm_es_set_weights(port->ni, port->id, weights);
+ 		break;
+ 	default:
+@@ -736,23 +776,26 @@ static int qos_setup_ets(struct rtl9617c_ni_port *port,
+ 	return ret;
+ }
+ 
+-static int qos_setup_flower(struct rtl9617c_ni_port *port,
++static int qos_setup_flower_locked(struct rtl9617c_ni_port *port,
+ 			    struct flow_cls_offload *f)
+ {
+ 	const struct flow_action_entry *act;
+-	u64 cir_kbps, pir_kbps, burst_bytes;
+-	int i;
++	u64 cir_kbps, pir_kbps;
++	int i, ret;
+ 
+ 	if (port->id >= NI_MAX_PORT_SLOTS)
+ 		return -EOPNOTSUPP;
+ 
+ 	if (f->command == FLOW_CLS_DESTROY) {
+-		if (qos_st.police_active[port->id] &&
+-		    qos_st.police_cookie[port->id] == f->cookie) {
+-			qos_st.police_active[port->id] = false;
+-			qos_st.police_cookie[port->id] = 0;
+-			return l2te_port_policer_set(port->ni, port->id, false,
+-						     0, 0, 0);
++		if (port->ni->qos.police_active[port->id] &&
++		    port->ni->qos.police_cookie[port->id] == f->cookie) {
++			ret = l2te_port_policer_set_locked(port->ni, port->id, false,
++						   0, 0, 0);
++			if (!ret) {
++				port->ni->qos.police_active[port->id] = false;
++				port->ni->qos.police_cookie[port->id] = 0;
++			}
++			return ret;
+ 		}
+ 		return 0;
+ 	}
+@@ -760,27 +803,72 @@ static int qos_setup_flower(struct rtl9617c_ni_port *port,
+ 	if (f->command != FLOW_CLS_REPLACE || !f->rule)
+ 		return -EOPNOTSUPP;
+ 
++	/* Hardware meters the whole port, never an individual flower match. */
++	if (f->common.chain_index || f->common.protocol != htons(ETH_P_ALL) ||
++	    f->rule->match.dissector->used_keys &
++	    ~(BIT_ULL(FLOW_DISSECTOR_KEY_BASIC) | BIT_ULL(FLOW_DISSECTOR_KEY_CONTROL)))
++		return -EOPNOTSUPP;
++	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_BASIC)) {
++		struct flow_match_basic match;
++
++		flow_rule_match_basic(f->rule, &match);
++		if (match.mask->n_proto || match.mask->ip_proto)
++			return -EOPNOTSUPP;
++	}
++	if (flow_rule_match_key(f->rule, FLOW_DISSECTOR_KEY_CONTROL)) {
++		struct flow_match_control match;
++
++		flow_rule_match_control(f->rule, &match);
++		if (match.mask->addr_type || match.mask->flags || match.mask->thoff)
++			return -EOPNOTSUPP;
++	}
++
++	/* Only one port-wide policer is available per ingress port. */
++	if (port->ni->qos.police_active[port->id] &&
++	    port->ni->qos.police_cookie[port->id] != f->cookie)
++		return -EOPNOTSUPP;
++	if (f->rule->action.num_entries != 1)
++		return -EOPNOTSUPP;
++
+ 	flow_action_for_each(i, act, &f->rule->action) {
+ 		if (act->id != FLOW_ACTION_POLICE)
+ 			continue;
+ 
+-		cir_kbps = div_u64(act->police.rate_bytes_ps * 8ULL, 1000ULL);
+-		pir_kbps = max(cir_kbps,
+-			       div_u64(act->police.peakrate_bytes_ps * 8ULL,
+-				       1000ULL));
+-		burst_bytes = div_u64(act->police.rate_bytes_ps *
+-				      PSCHED_NS2TICKS(act->police.burst),
+-				      PSCHED_TICKS_PER_SEC);
+-		qos_st.police_cookie[port->id] = f->cookie;
+-		qos_st.police_active[port->id] = true;
+-		return l2te_port_policer_set(port->ni, port->id, true,
+-					     cir_kbps, pir_kbps,
+-					     (u32)burst_bytes);
++		if (!act->police.rate_bytes_ps || act->police.rate_pkt_ps ||
++		    act->police.avrate || act->police.exceed.act_id != FLOW_ACTION_DROP ||
++		    (act->police.notexceed.act_id != FLOW_ACTION_ACCEPT &&
++		     act->police.notexceed.act_id != FLOW_ACTION_PIPE))
++			return -EOPNOTSUPP;
++		cir_kbps = max_t(u64, div_u64(act->police.rate_bytes_ps, 125), 1);
++		pir_kbps = max(cir_kbps, div_u64(act->police.peakrate_bytes_ps, 125));
++		if (pir_kbps > 65535999ULL)
++			return -EOPNOTSUPP;
++		/* flow_action_entry.police.burst is already expressed in bytes. */
++		ret = l2te_port_policer_set_locked(port->ni, port->id, true,
++					   cir_kbps, pir_kbps, act->police.burst);
++		if (!ret) {
++			port->ni->qos.police_cookie[port->id] = f->cookie;
++			port->ni->qos.police_active[port->id] = true;
++		}
++		return ret;
+ 	}
+ 
+ 	return -EOPNOTSUPP;
+ }
+ 
++static int qos_setup_flower(struct rtl9617c_ni_port *port,
++			    struct flow_cls_offload *f)
++{
++	int ret;
++
++	if (!f)
++		return -EINVAL;
++	mutex_lock(&qos_lock);
++	ret = qos_setup_flower_locked(port, f);
++	mutex_unlock(&qos_lock);
++	return ret;
++}
++
+ static LIST_HEAD(rtl_ni_qos_block_cb_list);
+ 
+ static int rtl_ni_qos_block_cb(enum tc_setup_type type, void *type_data,
+@@ -876,8 +964,8 @@ static int rtl_ni_qos_shaper_show(struct seq_file *m, void *unused)
+ 		seq_printf(m,
+ 			   "port[%u] dev=%s tbf=0x%08x ets=0x%08x(parent=0x%08x) l2te(st=%u rate=%llukbps bs=%u) l2tm_w=%08x/%08x",
+ 			   i, port->dev ? port->dev->name : "-",
+-			   qos_st.tbf_handle[i], qos_st.ets_handle[i],
+-			   qos_st.ets_parent[i], l2_st, l2_kbps, l2_bs,
++			   ni->qos.tbf_handle[i], ni->qos.ets_handle[i],
++			   ni->qos.ets_parent[i], l2_st, l2_kbps, l2_bs,
+ 			   w30, w74);
+ 
+ 		if (ni_port_uses_lan_dq(ni, i)) {
+@@ -894,6 +982,9 @@ static int rtl_ni_qos_shaper_show(struct seq_file *m, void *unused)
+ 				   " l3te_dq[%u](st=%u rate=%llukbps bs=%u) dq_w=%08x/%08x",
+ 				   dq, l3_st, l3_kbps, l3_bs, dq_w30, dq_w74);
+ 		}
++		seq_printf(m, " rollback_pending=%u/%u",
++			   ni->qos.tbf_rollback[i].l2_pending,
++			   ni->qos.tbf_rollback[i].l3_pending);
+ 		seq_putc(m, '\n');
+ 	}
+ 	mutex_unlock(&qos_lock);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_wifi.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_wifi.c
+index 0fac67ff44fbaec9171dbd615e51a56abbff1b17..e858da10ac4b14ccebc3ebafd37a1a3c4821bcff 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_wifi.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/ni/ni_wifi.c
+@@ -25,7 +25,7 @@ int rtl9617c_ni_wifi_attach(struct device *dev,
+ 	if (!ni->fe)
+ 		return -EOPNOTSUPP;
+ 	for (id = 1; id <= RTL_NI_WIFI_IDS; id++)
+-		if (!rcu_access_pointer(ni->wifi[id]))
++		if (!rcu_access_pointer(ni->wifi[id]) && !ni->wifi_id_quarantined[id])
+ 			break;
+ 	if (id > RTL_NI_WIFI_IDS)
+ 		return -ENOSPC;
+@@ -48,7 +48,7 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
+ 	struct rtl9617c_ni *ni = dev_get_drvdata(dev);
+ 	struct rtl9617c_ni_wifi_endpoint *endpoint;
+ 	unsigned int c;
+-	int ret;
++	int ret, drain_ret;
+ 
+ 	ASSERT_RTNL();
+ 	if (!id || id > RTL_NI_WIFI_IDS)
+@@ -57,10 +57,16 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
+ 	if (!endpoint)
+ 		return -ENODEV;
+ 
+-	rtl_fe_flush_port(ni->fe, endpoint->netdev);
+-	ret = rtl_ni_dma_vp_drain_wait(&ni->dma);
++	ret = rtl_fe_detach_wifi_port(ni->fe, endpoint->netdev);
+ 	if (ret)
+-		dev_warn(ni->dev, "Wi-Fi VP drain timed out: %d\n", ret);
++		dev_warn(ni->dev, "Wi-Fi FE flow cleanup failed: %d\n", ret);
++	drain_ret = rtl_ni_dma_vp_drain_wait(&ni->dma);
++	if (drain_ret)
++		dev_warn(ni->dev, "Wi-Fi VP drain timed out: %d\n", drain_ret);
++	if (ret || drain_ret) {
++		ni->wifi_id_quarantined[id] = true;
++		dev_warn(ni->dev, "Wi-Fi ID%u quarantined until NI reprobe\n", id);
++	}
+ 	usleep_range(1000, 2000);
+ 
+ 	for (c = 0; c < ni->qm.num_rxq; c++) {
+@@ -84,7 +90,7 @@ int rtl9617c_ni_wifi_detach(struct device *dev, unsigned int id)
+ 	synchronize_net();
+ 	dev_put(endpoint->netdev);
+ 	rtl_ni_engine_put(ni);
+-	return 0;
++	return ret ?: drain_ret;
+ }
+ EXPORT_SYMBOL_GPL(rtl9617c_ni_wifi_detach);
+ 
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/mpcp.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/mpcp.c
+index 8a481b1b56033b469b9ef2092c302e73a26bfc65..b70902689c8867e73a4665269b0b74217acb43bb 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/mpcp.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/mpcp.c
+@@ -249,27 +249,31 @@ unlock:
+ static irqreturn_t rtl_mpcp_irq_thread(int irq, void *data)
+ {
+ 	struct rtl9617c_pon *pon = data;
+-	u32 pending = readl(pon->top_irq) & readl(pon->top_irq + 4);
++	u32 pending;
+ 
+-	if (!(pending & PON_TOP_EVENTS))
++	/* Snapshot the interrupt bank under the same lock as mode changes. */
++	mutex_lock(&pon->lock);
++	pending = readl(pon->top_irq) & readl(pon->top_irq + 4);
++	if (!(pending & PON_TOP_EVENTS)) {
++		mutex_unlock(&pon->lock);
+ 		return IRQ_NONE;
++	}
+ 	pon_event(pon, PON_EV_IRQ, 5, pending, pon->mpcp_irq_count);
+-	mutex_lock(&pon->lock);
+ 	if (pending & BIT(3)) {
+ 		u32 optical = readl(pon->optical_irq) & readl(pon->optical_irq + 4);
+ 
+ 		pon->last_optical_irq = optical;
+ 		pon->optical_irq_count++;
+ 		writel(optical, pon->optical_irq);
+-		if (rtl_pon_mode_is_epon(pon->mode) && pon->mac_prepared &&
+-		    rtl_pon_epon_mac_ready(pon))
++		if (rtl_pon_mode_is_epon(pon->mode) && pon->mpcp_enabled &&
++		    pon->mac_prepared && rtl_pon_epon_mac_ready(pon))
+ 			rtl_mpcp_refresh(pon);
+ 		else if (pon->mode == RTL_PON_XGPON || pon->mode == RTL_PON_XGSPON)
+ 			rtl_pon_xgpon_optical_irq(pon, optical);
+ 	}
+ 	if (pending & BIT(0)) {
+ 		if (rtl_pon_mode_is_epon(pon->mode)) {
+-			if (rtl_pon_epon_mac_ready(pon)) {
++			if (pon->mpcp_enabled && rtl_pon_epon_mac_ready(pon)) {
+ 				pon->mpcp_irq_count++;
+ 				rtl_epon_link_events(pon);
+ 				rtl_mpcp_refresh(pon);
+@@ -290,6 +294,8 @@ static irqreturn_t rtl_mpcp_irq_thread(int irq, void *data)
+ 
+ int rtl_pon_mpcp_init(struct rtl9617c_pon *pon, int irq)
+ {
++	int ret;
++
+ 	pon->mpcp_irq = irq;
+ 	pon->llid_count = 1;
+ 	pon->epon_holdover_enabled = U32_MAX;
+@@ -304,12 +310,15 @@ int rtl_pon_mpcp_init(struct rtl9617c_pon *pon, int irq)
+ 	writel(0, pon->optical_irq + 4);
+ 	writel(readl(pon->optical_irq) & OPT_EVENT_MASK, pon->optical_irq);
+ 	writel(PON_TOP_EVENTS, pon->top_irq);
+-	writel(OPT_EVENT_MASK, pon->optical_irq + 4);
+-	writel(BIT(3), pon->top_irq + 4);
+ 	if (rtl_pon_epon_mac_ready(pon))
+ 		writel(0, pon->mac + MPCP_IE);
+-	return devm_request_threaded_irq(pon->dev, irq, NULL, rtl_mpcp_irq_thread,
++	ret = devm_request_threaded_irq(pon->dev, irq, NULL, rtl_mpcp_irq_thread,
+ 					 IRQF_ONESHOT, "rtl9617c-mpcp", pon);
++	if (ret)
++		return ret;
++	writel(OPT_EVENT_MASK, pon->optical_irq + 4);
++	writel(BIT(3), pon->top_irq + 4);
++	return 0;
+ }
+ 
+ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
+@@ -318,8 +327,6 @@ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
+ 	int ret;
+ 
+ 	lockdep_assert_held(&pon->control_lock);
+-	cancel_delayed_work_sync(&pon->mpcp_work);
+-	cancel_delayed_work_sync(&pon->epon_tx_work);
+ 	mutex_lock(&pon->lock);
+ 	pon->epon_tx_action = 0;
+ 	if (pon->mpcp_enabled) {
+@@ -333,6 +340,8 @@ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
+ 	pon->backoff.active = 0;
+ 	if (!rtl_pon_mode_is_epon(pon->mode)) {
+ 		mutex_unlock(&pon->lock);
++		cancel_delayed_work_sync(&pon->mpcp_work);
++		cancel_delayed_work_sync(&pon->epon_tx_work);
+ 		cancel_delayed_work_sync(&pon->epon_holdover_work);
+ 		return 0;
+ 	}
+@@ -357,9 +366,11 @@ int rtl_pon_mpcp_stop_locked(struct rtl9617c_pon *pon)
+ 	}
+ 	rtl_pon_oam_carrier(pon);
+ 	mutex_unlock(&pon->lock);
+-	cancel_delayed_work_sync(&pon->epon_holdover_work);
+-	/* Finish queued IRQ threads before changing modes or freeing the OAM netdev. */
++	/* Stop producers before draining work that they may have queued. */
+ 	synchronize_irq(pon->mpcp_irq);
++	cancel_delayed_work_sync(&pon->mpcp_work);
++	cancel_delayed_work_sync(&pon->epon_tx_work);
++	cancel_delayed_work_sync(&pon->epon_holdover_work);
+ 	return ret;
+ }
+ 
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam.c
+index 2bf7b69fe24f50daf721d4d05fade2daa5f6228a..477ab45d3fac3021db84ed18f05a5709c6b4554e 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam.c
+@@ -211,6 +211,10 @@ void rtl_oam_receive(struct rtl9617c_ni_endpoint *endpoint, struct napi_struct *
+ 	unsigned int llid, offset, flow = source >> 8;
+ 
+ 	if (!rtl_pon_mode_is_epon(READ_ONCE(pon->mode))) {
++		if (!pskb_may_pull(skb, min(skb->len, 20U))) {
++			dev_kfree_skb_any(skb);
++			return;
++		}
+ 		if (rtl_omci_receive_offset(skb->data, skb->len))
+ 			rtl_pon_omci_receive(pon, napi, skb, source);
+ 		else
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam_setup.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam_setup.c
+index 9eba06c9163f94830a4968a894fd612bbd7bae6a..031ad6bde04b7622b0d7f369613dc26cec728e26 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam_setup.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/epon/oam_setup.c
+@@ -190,6 +190,8 @@ free:
+ 
+ void rtl_pon_oam_remove(struct rtl9617c_pon *pon)
+ {
++	int ret;
++
+ 	if (rcu_access_pointer(rtl_oam_netlink_pon) == pon)
+ 		RCU_INIT_POINTER(rtl_oam_netlink_pon, NULL);
+ 	if (pon->oam_netlink) {
+@@ -197,7 +199,10 @@ void rtl_pon_oam_remove(struct rtl9617c_pon *pon)
+ 		pon->oam_netlink = NULL;
+ 	}
+ 	synchronize_rcu();
+-	rtl9617c_ni_fe_detach(pon->ni_dev);
++	ret = rtl9617c_ni_fe_detach(pon->ni_dev);
++	if (ret)
++		dev_err(pon->dev, "PON FE cleanup failed during OAM removal: %d\n",
++			ret);
+ 	rtl9617c_ni_pon_detach(pon->ni_dev);
+ 	rtl_pon_itu_paths_remove(pon);
+ 	rtl_pon_oam_resize(pon, 0);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/gpon.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/gpon.c
+index b73cbf72ee350df7653e38f54d2a9c30b5e47d55..08606b323260bf7468f6bcfbb3420f8243421a55 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/gpon.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/gpon.c
+@@ -273,7 +273,10 @@ static int rtl_gpon_omcc_assign(struct rtl9617c_pon *pon, unsigned int id)
+ 		}
+ 	}
+ 	ret = rtl_gpon_tcont_set(&io, id, 0, true, true, false);
+-	if (!ret) pon->gpon_omcc_onu_id = id;
++	if (ret)
++		pon->gpon_omcc_ready = false;
++	else
++		pon->gpon_omcc_onu_id = id;
+ 	return ret;
+ }
+ 
+@@ -450,7 +453,7 @@ int rtl_pon_gpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
+ 		goto unlock;
+ 	}
+ 	if (!pon->mac_prepared || !pon->puc_configured || !pon->pdc_configured ||
+-	    !netif_running(pon->omci_device)) {
++	    !pon->omci_device || !netif_running(pon->omci_device)) {
+ 		ret = -EAGAIN;
+ 		goto unlock;
+ 	}
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci.c
+index 0e7f70009c872143a4de9e26636475a88e5a1460..4615dab451c2f13d31181007f293740ffda6f4c4 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci.c
+@@ -35,7 +35,10 @@ static int rtl_omci_session_key(void *context,
+ 		for (i = 0; i < 16; i++) msk[i] = supplied_msk[i];
+ 	else
+ 		ret = cmac(context, root, registration, 36, msk);
+-	if (ret) return ret;
++	if (ret) {
++		memzero_explicit(msk, sizeof(msk));
++		return ret;
++	}
+ 	for (i = 0; i < 8; i++) { message[i] = serial[i]; message[i + 8] = tag[i]; }
+ 	for (i = 0; i < 8; i++) message[i + 16] = "SessionK"[i];
+ 	ret = cmac(context, msk, message, 24, result);
+@@ -73,6 +76,8 @@ static int rtl_xgpon_generate_data_key(struct rtl9617c_pon *pon, unsigned int in
+ 	u8 key[16], name[32];
+ 	int ret;
+ 
++	/* A failed replacement must not confirm the previous slot contents. */
++	pon->xgpon_key_valid &= ~BIT(index);
+ 	get_random_bytes(key, 16);
+ 	ret = aes_expandkey(&aes, pon->xgpon_kek, 16);
+ 	if (ret) goto out;
+@@ -116,6 +121,8 @@ int rtl_pon_xgpon_omci_key(struct rtl9617c_pon *pon, const u8 tag[8])
+ 	spin_lock_bh(&pon->omci_key_lock);
+ 	pon->xgpon_key_ready = false;
+ 	spin_unlock_bh(&pon->omci_key_lock);
++	/* A failed rekey must not advertise slots from the previous session. */
++	pon->xgpon_key_valid = 0;
+ 	ret = rtl_omci_session_key(pon->omci_kdf, rtl_omci_cmac, pon->xgpon_serial,
+ 		pon->xgpon_registration, tag, pon->omci_master_key_valid ? pon->omci_master_key : NULL, session);
+ 	if (!ret) ret = rtl_omci_cmac(pon->omci_kdf, session, omci_label, 16, key);
+@@ -136,7 +143,6 @@ int rtl_pon_xgpon_omci_key(struct rtl9617c_pon *pon, const u8 tag[8])
+ 	}
+ 	if (!ret) {
+ 		/* Stock session derivation installs both slots under the new KEK. */
+-		pon->xgpon_key_valid = 0;
+ 		ret = rtl_xgpon_generate_data_key(pon, 0);
+ 		if (!ret) ret = rtl_xgpon_generate_data_key(pon, 1);
+ 	}
+@@ -147,6 +153,8 @@ int rtl_pon_xgpon_omci_key(struct rtl9617c_pon *pon, const u8 tag[8])
+ 		if (!ret) memcpy(pon->xgpon_tag, tag, 8);
+ 		spin_unlock_bh(&pon->omci_key_lock);
+ 	}
++	if (ret)
++		pon->xgpon_key_valid = 0;
+ 	memzero_explicit(key, sizeof(key));
+ 	memzero_explicit(session, sizeof(session));
+ 	memzero_explicit(integrity, sizeof(integrity));
+@@ -162,7 +170,10 @@ ssize_t rtl_pon_omci_master_key(struct rtl9617c_pon *pon, const char *buf, size_
+ 
+ 	if (count != 32) return -EMSGSIZE;
+ 	ret = hex2bin(master, buf, 16);
+-	if (ret) return ret;
++	if (ret) {
++		memzero_explicit(master, sizeof(master));
++		return ret;
++	}
+ 	mutex_lock(&pon->control_lock);
+ 	mutex_lock(&pon->lock);
+ 	memcpy(pon->omci_master_key, master, 16);
+@@ -273,6 +284,7 @@ int rtl_omci_mic(struct rtl9617c_pon *pon, u8 direction, const u8 *data, unsigne
+ 	}
+ 	spin_unlock_bh(&pon->omci_key_lock);
+ 	shash_desc_zero(desc);
++	memzero_explicit(result, sizeof(result));
+ 	return ret;
+ }
+ 
+@@ -303,7 +315,8 @@ void rtl_pon_dying_gasp_prepare(struct rtl9617c_pon *pon)
+ 	int ret;
+ 
+ 	lockdep_assert_held(&pon->lock);
+-	if (!pon->dying_gasp_registered || !netif_running(pon->omci_device) ||
++	if (!pon->dying_gasp_registered || !pon->omci_device ||
++	    !netif_running(pon->omci_device) ||
+ 	    !pon->xgpon_omcc_ready || !pon->xgpon_key_ready ||
+ 	    (readl(pon->mac + RTL_XGTC_4D30) & 7) != 3)
+ 		return;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci_channel.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci_channel.c
+index f9c3a039abcfe75c53f2d546f926fecb007db5e4..f26d8a70fa4e0b85bd797d2a0f55e8f2d2e8ca00 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci_channel.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/omci_channel.c
+@@ -162,12 +162,15 @@ void rtl_pon_omci_receive(struct rtl9617c_pon *pon, struct napi_struct *napi,
+ 	if (!dev || !netif_running(dev) || rtl_pon_mode_is_epon(READ_ONCE(pon->mode)) ||
+ 	    (source & 255) != 7)
+ 		goto drop;
++	if (!pskb_may_pull(skb, min(skb->len, 20U)))
++		goto drop;
+ 	offset = rtl_omci_receive_offset(skb->data, skb->len);
+-	if (!offset)
++	if (!offset || !pskb_may_pull(skb, offset + min(skb->len - offset, 10U)))
+ 		goto drop;
+ 	skb_pull(skb, offset);
+ 	body = rtl_omci_body_length(skb->data, skb->len);
+-	if (!body || body > RTL_OMCI_MAX_BODY || skb->len < body + 4)
++	if (!body || body > RTL_OMCI_MAX_BODY ||
++	    !pskb_may_pull(skb, body + 4))
+ 		goto drop;
+ 	if (READ_ONCE(pon->mode) == RTL_PON_GPON) {
+ 		if (get_unaligned_be32(skb->data + body) != rtl_omci_gpon_crc(skb->data, body)) {
+@@ -182,7 +185,8 @@ void rtl_pon_omci_receive(struct rtl9617c_pon *pon, struct napi_struct *napi,
+ 			goto drop;
+ 		}
+ 	}
+-	skb_trim(skb, body);
++	if (pskb_trim(skb, body))
++		goto drop;
+ 	skb->dev = dev;
+ 	skb->protocol = htons(ETH_P_802_2);
+ 	skb->pkt_type = PACKET_HOST;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon.c
+index 66a864975e49dae77121fdd978d4b4144a504036..d0b89fbdf773d35411665385c860e5f2c77d50b0 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon.c
+@@ -186,10 +186,12 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
+ 		goto unlock;
+ 	}
+ 	if (!pon->mac_prepared || !pon->puc_configured || !pon->pdc_configured ||
+-	    !netif_running(pon->omci_device)) {
++	    !pon->omci_device || !netif_running(pon->omci_device)) {
+ 		ret = -EAGAIN;
+ 		goto unlock;
+ 	}
++	/* Arm recovery before the first SerDes activation attempt. */
++	pon->xgpon_auto_recover = true;
+ 	pon->xgpon_enabled = true;
+ 	pon->xgpon_omcc_ready = false;
+ 	pon->xgpon_aes = (struct rtl_xgpon_omcc_aes){};
+@@ -213,9 +215,19 @@ int rtl_pon_xgpon_activation_locked(struct rtl9617c_pon *pon, bool enable)
+ 	if (ret) {
+ 		pon->xgpon_enabled = false;
+ 		pon->xgpon_activation_error = ret;
++		/* XGTC may be reset-gated after SerDes failure. */
++		if (rtl_pon_xgtc_mac_ready(pon))
++			writel(0, pon->mac + RTL_XGTC_400C);
++		rtl_pon_update(pon->top_irq + 4, BIT(0), 0);
+ 		rtl_pon_update(pon->serdes_init, BIT(4), 0);
+ 		gpiod_set_value_cansleep(pon->tx_disable, 1);
+ 		netif_carrier_off(pon->omci_device);
++		if (!pon->xgpon_rogue_pending) {
++			mod_delayed_work(system_wq, &pon->xgpon_health_work,
++					 msecs_to_jiffies(5000));
++		} else {
++			pon->xgpon_auto_recover = false;
++		}
+ 		goto unlock;
+ 	}
+ 	pon->xgpon_last_state = readl(pon->mac + RTL_XGTC_4D30) & 7;
+@@ -351,6 +363,7 @@ void rtl_pon_xgpon_irq(struct rtl9617c_pon *pon)
+ 	for (i = 0; i < count; i++) {
+ 		const u8 *packet = packets[i];
+ 
++		ret = 0;
+ 		if (status[order[i]] & BIT(15)) {
+ 			pon->ploam_mic_errors++;
+ 			continue;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_health.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_health.c
+index 3c68263f2425f1dde1e0042c70c22a44bbb08af3..7900754c5f306b8eaf5124820ff817a523ef74c9 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_health.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_health.c
+@@ -82,7 +82,7 @@ void rtl_pon_xgpon_health(struct work_struct *work)
+ 		unsigned int delay_ms;
+ 		u8 retries;
+ 
+-		if (!pon->xgpon_auto_recover ||
++		if (!pon->xgpon_auto_recover || pon->xgpon_rogue_pending ||
+ 		    (pon->mode != RTL_PON_XGPON && pon->mode != RTL_PON_XGSPON))
+ 			goto unlock;
+ 		retries = pon->xgpon_auto_recover_retries;
+@@ -91,8 +91,8 @@ void rtl_pon_xgpon_health(struct work_struct *work)
+ 			delay_ms = min_t(unsigned int, 60000U,
+ 					 5000U << min_t(u8, retries, 4));
+ 			pon->xgpon_auto_recover_retries = min_t(u8, retries + 1, 4);
+-			schedule_delayed_work(&pon->xgpon_health_work,
+-					      msecs_to_jiffies(delay_ms));
++			mod_delayed_work(system_wq, &pon->xgpon_health_work,
++					 msecs_to_jiffies(delay_ms));
+ 			goto unlock;
+ 		}
+ 		mutex_unlock(&pon->lock);
+@@ -104,15 +104,15 @@ void rtl_pon_xgpon_health(struct work_struct *work)
+ 		if (!ret)
+ 			ret = rtl_pon_xgpon_activation_locked(pon, true);
+ 		mutex_lock(&pon->lock);
+-		if (ret) {
++		if (ret && !pon->xgpon_rogue_pending) {
+ 			pon->xgpon_auto_recover = true;
+ 			pon->xgpon_activation_error = ret;
+ 			delay_ms = min_t(unsigned int, 60000U,
+ 					 5000U << min_t(u8, retries, 4));
+ 			pon->xgpon_auto_recover_retries = min_t(u8, retries + 1, 4);
+ 			if (pon->mode == RTL_PON_XGPON || pon->mode == RTL_PON_XGSPON)
+-				schedule_delayed_work(&pon->xgpon_health_work,
+-						      msecs_to_jiffies(delay_ms));
++				mod_delayed_work(system_wq, &pon->xgpon_health_work,
++						 msecs_to_jiffies(delay_ms));
+ 		}
+ 		goto unlock;
+ 	}
+@@ -136,9 +136,10 @@ void rtl_pon_xgpon_health(struct work_struct *work)
+ 		goto reschedule;
+ 	state = readl(pon->mac + RTL_XGTC_4D30) & 7;
+ 	if (pon->xgpon_restore_pending) {
+-		if (state < 3) {
++		if (state != 3) {
++			/* Require a fresh O5 interval before reopening business queues. */
+ 			pon->xgpon_restore_at = 0;
+-		} else if (!pon->xgpon_restore_at && state == 3) {
++		} else if (!pon->xgpon_restore_at) {
+ 			for (unsigned int i = 1; i < 32; i++) {
+ 				u32 word = pon->xgpon_restore_tcont[i];
+ 
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_recovery.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_recovery.c
+index 9862a3663618deeba9a3c2fe9183fcec282b9c4b..73557ab58195a02fa23233cde9821a802f5bca96 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_recovery.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/itu/xgpon_recovery.c
+@@ -330,6 +330,15 @@ void rtl_xgpon_halt_locked(struct rtl9617c_pon *pon, int error)
+ 	pon->xgpon_watchdog_armed = false;
+ 	cancel_delayed_work(&pon->xgpon_recovery_work);
+ 	rtl_pon_dying_gasp_stop(pon);
++	/* Restart may fail before invalidating the previous OMCI session. */
++	pon->itu_line_epoch++;
++	pon->xgpon_omcc_ready = false;
++	pon->xgpon_key_valid = 0;
++	pon->xgpon_key_state = 0;
++	pon->xgpon_pending_valid = false;
++	spin_lock_bh(&pon->omci_key_lock);
++	pon->xgpon_key_ready = false;
++	spin_unlock_bh(&pon->omci_key_lock);
+ 	pon->mac_prepared = false;
+ 	if (rtl_pon_xgtc_mac_ready(pon))
+ 		rtl_xgpon_active(&io, false, pon->mode == RTL_PON_XGSPON);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/pon_main.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/pon_main.c
+index 1a72d79bd386e90e9bd093870b6377e8303f5719..9991a33be184ba790de6cef0184590b8e0a16cf2 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/pon_main.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/pon/pon_main.c
+@@ -260,14 +260,17 @@ static int rtl_pon_factory_string(struct rtl9617c_pon *pon, const char *cell_nam
+ 	return 0;
+ }
+ 
+-static void rtl_pon_factory_optional_string(struct rtl9617c_pon *pon,
++static int rtl_pon_factory_optional_string(struct rtl9617c_pon *pon,
+ 					    const char *cell_name,
+ 					    char *output, size_t capacity)
+ {
+ 	int ret = rtl_pon_factory_string(pon, cell_name, output, capacity);
+ 
++	if (ret == -EPROBE_DEFER)
++		return ret;
+ 	if (ret && ret != -ENOENT && ret != -EINVAL && ret != -EOPNOTSUPP)
+ 		dev_dbg(pon->dev, "factory %s unavailable: %d\n", cell_name, ret);
++	return 0;
+ }
+ 
+ static int rtl_pon_base_mac(struct rtl9617c_pon *pon)
+@@ -366,18 +369,30 @@ static int rtl9617c_pon_probe(struct platform_device *pdev)
+ 		return ret;
+ 	if (ret)
+ 		dev_warn(dev, "factory serial unavailable: %d\n", ret);
+-	rtl_pon_factory_optional_string(pon, "pon-vendor-id", pon->factory_vendor_id,
++	ret = rtl_pon_factory_optional_string(pon, "pon-vendor-id", pon->factory_vendor_id,
+ 					sizeof(pon->factory_vendor_id));
+-	rtl_pon_factory_optional_string(pon, "oam-model", pon->factory_oam_model,
++	if (ret)
++		return ret;
++	ret = rtl_pon_factory_optional_string(pon, "oam-model", pon->factory_oam_model,
+ 					sizeof(pon->factory_oam_model));
+-	rtl_pon_factory_optional_string(pon, "equipment-id", pon->factory_equipment_id,
++	if (ret)
++		return ret;
++	ret = rtl_pon_factory_optional_string(pon, "equipment-id", pon->factory_equipment_id,
+ 					sizeof(pon->factory_equipment_id));
+-	rtl_pon_factory_optional_string(pon, "hardware-version", pon->factory_hardware_version,
++	if (ret)
++		return ret;
++	ret = rtl_pon_factory_optional_string(pon, "hardware-version", pon->factory_hardware_version,
+ 					sizeof(pon->factory_hardware_version));
+-	rtl_pon_factory_optional_string(pon, "software-version", pon->factory_software_version,
++	if (ret)
++		return ret;
++	ret = rtl_pon_factory_optional_string(pon, "software-version", pon->factory_software_version,
+ 					sizeof(pon->factory_software_version));
+-	rtl_pon_factory_optional_string(pon, "omcc-version", pon->factory_omcc_version,
++	if (ret)
++		return ret;
++	ret = rtl_pon_factory_optional_string(pon, "omcc-version", pon->factory_omcc_version,
+ 					sizeof(pon->factory_omcc_version));
++	if (ret)
++		return ret;
+ 	pon->mode = RTL_PON_EPON_D10G;
+ 	mutex_init(&pon->lock);
+ 	mutex_init(&pon->control_lock);
+@@ -457,19 +472,22 @@ static int rtl9617c_pon_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_mpcp;
+ 	ret = rtl_pon_omci_init(pon);
+-	if (ret) {
+-		rtl_pon_oam_remove(pon);
+-		goto err_mpcp;
+-	}
++	if (ret)
++		goto err_oam;
+ 	ret = rtl_pon_dying_gasp_init(pon, pdev);
+-	if (ret) {
+-		rtl_pon_oam_remove(pon);
+-		rtl_pon_omci_remove(pon);
+-		goto err_mpcp;
+-	}
++	if (ret)
++		goto err_oam;
+ 	pon_debug_init(pon);
+ 	rtl_pon_mib_init(pon);
+ 	return 0;
++err_oam:
++	writel(0, pon->top_irq + 4);
++	writel(0, pon->optical_irq + 4);
++	synchronize_irq(pon->mpcp_irq);
++	rtl_pon_oam_remove(pon);
++	if (pon->omci_device)
++		rtl_pon_omci_remove(pon);
++	return ret;
+ err_mpcp:
+ 	writel(0, pon->top_irq + 4);
+ 	writel(0, pon->optical_irq + 4);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/rtl9617c-wifi.c b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/rtl9617c-wifi.c
+index dbd913614e0c9958260f4b47e77e0f08d5e78ecf..07655b9e61a39add604a898714b5e8a9034d6652 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/rtl9617c-wifi.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/ethernet/realtek/rtl9617c/rtl9617c-wifi.c
+@@ -38,7 +38,10 @@ static bool wifi_miss_test_and_clear(struct sk_buff *skb)
+ 	frame = skb_ext_find(skb, SKB_EXT_RTL9617C_BRIDGE);
+ 	if (!frame || !frame->wifi_miss)
+ 		return false;
+-	frame->wifi_miss = 0;
++	/* skb extensions can be shared by cloned packets. Obtain a writable copy. */
++	frame = skb_ext_add(skb, SKB_EXT_RTL9617C_BRIDGE);
++	if (frame)
++		frame->wifi_miss = 0;
+ 	return true;
+ }
+ 
+@@ -130,6 +133,10 @@ static void wifi_receive(struct rtl9617c_ni_wifi_endpoint *endpoint,
+ 			 struct napi_struct *napi, struct sk_buff *skb,
+ 			 bool forwarded)
+ {
++	if (!pskb_may_pull(skb, ETH_HLEN)) {
++		dev_kfree_skb_any(skb);
++		return;
++	}
+ 	skb_reset_mac_header(skb);
+ 	if (forwarded) {
+ 		int depth = ETH_HLEN;
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/net/phy/rtl9617c_gphy.c b/target/linux/rtl9617c/files-6.18/drivers/net/phy/rtl9617c_gphy.c
+index bfc2cc304cbd232d05ce2b5e7690e3419e701684..12b8ab0a3d63ec07a51503fcd57d11a2fda56b87 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/net/phy/rtl9617c_gphy.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/net/phy/rtl9617c_gphy.c
+@@ -275,7 +275,7 @@ static void *rtl9617c_read_nvmem_pair(struct phy_device *phydev,
+ 			cell_name = fallback;
+ 			cell = of_nvmem_cell_get(np, fallback);
+ 		}
+-		if (PTR_ERR(cell) == -EPROBE_DEFER) {
++		if (IS_ERR(cell) && PTR_ERR(cell) == -EPROBE_DEFER) {
+ 			int state = driver_deferred_probe_check_state(&phydev->mdio.dev);
+ 
+ 			of_node_put(np);
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/nvmem/taurus-otp.c b/target/linux/rtl9617c/files-6.18/drivers/nvmem/taurus-otp.c
+index 84de2d9de9f073ee26a9050e7fbf56b4726f2b0d..292865e008008c9c8a7b09bc338de3f3eb83cf16 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/nvmem/taurus-otp.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/nvmem/taurus-otp.c
+@@ -25,7 +25,7 @@ static int taurus_otp_reg_read(void *context, unsigned int reg, void *_val,
+ 	struct taurus_otp_priv *priv = context;
+ 	u8 *val = _val;
+ 
+-	if (reg + bytes > priv->size)
++	if (reg > priv->size || bytes > priv->size - reg)
+ 		return -EINVAL;
+ 
+ 	memcpy(val, priv->buf + reg, bytes);
+@@ -100,7 +100,7 @@ static int taurus_otp_probe(struct platform_device *pdev)
+ 	arch_sync_dma_for_device(phyaddr, TAURUS_OTP_SIZE, DMA_BIDIRECTIONAL);
+ 	arm_smccc_smc(TAURUS_SVC_OTP_GPHY_PATCH_READ, 0, 0, phyaddr, 0, 0, 0, 0,
+ 		      &smc_res);
+-	arch_sync_dma_for_cpu(phyaddr, TAURUS_OTP_SIZE, DMA_FROM_DEVICE);
++	arch_sync_dma_for_cpu(phyaddr, TAURUS_OTP_SIZE, DMA_BIDIRECTIONAL);
+ 	if (smc_res.a0) {
+ 		if (memchr_inv(smc_buf, 0, TAURUS_OTP_GPHY_PREFIX)) {
+ 			dev_err(&pdev->dev, "OTP read via SMC failed: 0x%lx\n",
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/pci/controller/dwc/pcie-taurus.c b/target/linux/rtl9617c/files-6.18/drivers/pci/controller/dwc/pcie-taurus.c
+index 3ecaf588ee662a8c34f2eccf73fe96673d902772..17f28909d08395fa85135dde6cf22e0c3b6a7b46 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/pci/controller/dwc/pcie-taurus.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/pci/controller/dwc/pcie-taurus.c
+@@ -1468,8 +1468,11 @@ static int taurus_pcie_probe(struct platform_device *pdev)
+ 	if (IS_ERR(pcie->device_power))
+ 		return dev_err_probe(dev, PTR_ERR(pcie->device_power),
+ 				     "failed to get device_power\n");
+-	if (pcie->device_power)
+-		reset_control_reset(pcie->device_power);
++	if (pcie->device_power) {
++		ret = reset_control_reset(pcie->device_power);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to reset device power\n");
++	}
+ 
+ 	pcie->perst = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(pcie->perst))
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/phy/realtek/phy-taurus-lane.c b/target/linux/rtl9617c/files-6.18/drivers/phy/realtek/phy-taurus-lane.c
+index 5f55159087a12775de0265e0fe53a28a73a1a27c..38dcc05ea3a4f2241ff6a980f57b02e90e842bf8 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/phy/realtek/phy-taurus-lane.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/phy/realtek/phy-taurus-lane.c
+@@ -106,7 +106,8 @@ struct taurus_lane_core {
+ static int taurus_lane_serdes_config(struct taurus_lane *lane, bool enable)
+ {
+ 	struct device *dev = lane->core->dev;
+-	u32 off, val;
++	phys_addr_t off;
++	u32 val;
+ 	int i;
+ 
+ 	if (!lane->serdes_addr || !lane->serdes_size)
+@@ -138,7 +139,9 @@ static int taurus_lane_serdes_config(struct taurus_lane *lane, bool enable)
+ 			off = (phys_addr_t)lane->cfg[i].addr - lane->serdes_addr;
+ 			val = lane->cfg[i].val;
+ 
+-			if (off + sizeof(u32) <= lane->serdes_size)
++			if (lane->serdes_size >= sizeof(u32) &&
++			    off <= lane->serdes_size - sizeof(u32) &&
++			    IS_ALIGNED(off, sizeof(u32)))
+ 				writel(val, lane->serdes_base + off);
+ 		}
+ 		return 0;
+@@ -154,6 +157,8 @@ static int taurus_lane_serdes_config(struct taurus_lane *lane, bool enable)
+ 	case TAURUS_PHY_S3_USB:
+ 		break;
+ 	case TAURUS_PHY_S3_SGMII:
++		if (lane->serdes_size < 0x20)
++			return -EINVAL;
+ 		writel(0x5359, lane->serdes_base + 0x001c);
+ 		break;
+ 	}
+@@ -193,6 +198,7 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
+ 	u32 ctrl_en_set_m, ctrl_en_clr_m;
+ 	u32 pwr_en_set_m, pwr_en_clr_m, pwr_dis_set_m;
+ 	u32 ctrl_v, pwr_v;
++	int ret;
+ 
+ 	switch (lane->id) {
+ 	case TAURUS_PHY_S0_PCIE0:
+@@ -300,6 +306,15 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
+ 
+ 	mutex_lock(&core->lock);
+ 
++	/* Resolve optional lane MMIO before changing shared power controls. */
++	if (enable && lane->serdes_size) {
++		ret = taurus_lane_serdes_config(lane, false);
++		if (ret) {
++			mutex_unlock(&core->lock);
++			return ret;
++		}
++	}
++
+ 	if (core->glb) {
+ 		if (enable) {
+ 			regmap_update_bits(core->glb, core->ctrl_off,
+@@ -331,12 +346,14 @@ static int taurus_lane_power_config(struct taurus_lane *lane, bool enable)
+ 		writel(pwr_v, core->reg_pwr);
+ 	}
+ 
++	ret = 0;
++	if (enable && lane->serdes_size)
++		ret = taurus_lane_serdes_config(lane, true);
++	if (!ret)
++		ret = taurus_lane_sgmii_config(lane, enable);
+ 	mutex_unlock(&core->lock);
+ 
+-	taurus_lane_serdes_config(lane, enable);
+-	taurus_lane_sgmii_config(lane, enable);
+-
+-	return 0;
++	return ret;
+ }
+ 
+ static int taurus_lane_power_on(struct phy *p)
+@@ -359,11 +376,11 @@ static const struct phy_ops taurus_lane_ops = {
+ 	.owner = THIS_MODULE,
+ };
+ 
+-static void taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
++static int taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
+ 				     struct taurus_lane *p)
+ {
+-	phys_addr_t serdes[2];
+-	int ret, size, cnt;
++	u64 serdes[2];
++	int ret, size, cnt, i;
+ 
+ 	ret = of_property_read_u64_array(np, "serdes-reg", serdes, 2);
+ 	if (ret) {
+@@ -372,30 +389,48 @@ static void taurus_lane_serdes_probe(struct device *dev, struct device_node *np,
+ 		p->serdes_size = 0;
+ 		p->serdes_base = NULL;
+ 
+-		return;
++		return of_find_property(np, "serdes-reg", NULL) ? ret : 0;
+ 	}
+ 
+ 	p->dts_name = (char *)np->name;
+ 	p->serdes_addr = serdes[0];
+ 	p->serdes_size = serdes[1];
+ 	p->serdes_base = NULL;
++	if (!p->serdes_addr || p->serdes_size < sizeof(u32) ||
++	    !IS_ALIGNED(p->serdes_addr, sizeof(u32)))
++		return -EINVAL;
+ 
+ 	size = sizeof(struct taurus_lane_cfg);
+ 	p->cfg_cnt = of_property_count_elems_of_size(np, "serdes-cfg", size);
+ 	if (p->cfg_cnt > 0) {
+ 		p->cfg = devm_kmalloc_array(dev, p->cfg_cnt, size, GFP_KERNEL);
+-		if (!p->cfg) {
+-			p->cfg_cnt = 0;
+-			return;
+-		}
++		if (!p->cfg)
++			return -ENOMEM;
+ 
+-		cnt = p->cfg_cnt * sizeof(struct taurus_lane_cfg) / sizeof(u32);
+-		of_property_read_u32_array(np, "serdes-cfg", (u32 *)p->cfg,
+-					   cnt);
++		cnt = p->cfg_cnt * (sizeof(struct taurus_lane_cfg) / sizeof(u32));
++		ret = of_property_read_u32_array(np, "serdes-cfg", (u32 *)p->cfg,
++						cnt);
++		if (ret)
++			return ret;
++		for (i = 0; i < p->cfg_cnt; i++) {
++			phys_addr_t off;
++
++			if (p->cfg[i].addr < p->serdes_addr)
++				return -EINVAL;
++			off = (phys_addr_t)p->cfg[i].addr - p->serdes_addr;
++			if (!IS_ALIGNED(off, sizeof(u32)) ||
++			    off > p->serdes_size - sizeof(u32))
++				return -EINVAL;
++		}
+ 	} else {
++		if (of_find_property(np, "serdes-cfg", NULL))
++			return p->cfg_cnt < 0 ? p->cfg_cnt : -EINVAL;
+ 		p->cfg_cnt = 0;
+ 		p->cfg = NULL;
++		if (p->id == TAURUS_PHY_S3_SGMII && p->serdes_size < 0x20)
++			return -EINVAL;
+ 	}
++	return 0;
+ }
+ 
+ static int taurus_lane_probe(struct platform_device *pdev)
+@@ -404,7 +439,7 @@ static int taurus_lane_probe(struct platform_device *pdev)
+ 	struct device_node *node = dev->of_node;
+ 	struct taurus_lane_core *core;
+ 	struct phy_provider *provider;
+-	struct resource *res;
++	struct resource *res, *pwr_res;
+ 
+ 	if (of_get_child_count(node) == 0) {
+ 		dev_err(dev, "PHY no child node\n");
+@@ -418,15 +453,14 @@ static int taurus_lane_probe(struct platform_device *pdev)
+ 	core->dev = dev;
+ 
+ 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "control");
+-	if (!res)
++	pwr_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
++	if (!res || !pwr_res || resource_size(res) < sizeof(u32) ||
++	    resource_size(pwr_res) < sizeof(u32) ||
++	    !IS_ALIGNED(res->start, sizeof(u32)) ||
++	    !IS_ALIGNED(pwr_res->start, sizeof(u32)))
+ 		return -EINVAL;
+ 	if (res->start >= TAURUS_GLOBAL_BASE &&
+ 	    res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
+-		struct resource *pwr_res;
+-
+-		pwr_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
+-		if (!pwr_res)
+-			return -EINVAL;
+ 		if (pwr_res->start >= TAURUS_GLOBAL_BASE &&
+ 		    pwr_res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
+ 			struct regmap *glb;
+@@ -445,10 +479,7 @@ static int taurus_lane_probe(struct platform_device *pdev)
+ 		if (!core->reg_ctrl)
+ 			return -ENOMEM;
+ 
+-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "power");
+-		if (!res)
+-			return -EINVAL;
+-		core->reg_pwr = devm_ioremap(dev, res->start, resource_size(res));
++		core->reg_pwr = devm_ioremap(dev, pwr_res->start, resource_size(pwr_res));
+ 		if (!core->reg_pwr)
+ 			return -ENOMEM;
+ 	}
+@@ -458,12 +489,17 @@ static int taurus_lane_probe(struct platform_device *pdev)
+ 	for_each_available_child_of_node_scoped(node, child) {
+ 		unsigned int id;
+ 		struct taurus_lane *p;
++		int ret;
+ 
+ 		if (of_property_read_u32(child, "reg", &id)) {
+ 			dev_err(dev, "missing reg property\n");
+ 			return -EINVAL;
+ 		}
+ 
++		if (id == TAURUS_PHY_S3_SGMII &&
++		    resource_size(res) < TAURUS_PHY_SGMII_PCS_CONTROL + sizeof(u32))
++			return dev_err_probe(dev, -EINVAL, "SGMII control resource too small\n");
++
+ 		if (id >= TAURUS_PHY_NUMS) {
+ 			dev_err(dev, "invalid PHY id: %u\n", id);
+ 			return -EINVAL;
+@@ -482,7 +518,9 @@ static int taurus_lane_probe(struct platform_device *pdev)
+ 		p->core = core;
+ 		p->id = id;
+ 
+-		taurus_lane_serdes_probe(dev, child, p);
++		ret = taurus_lane_serdes_probe(dev, child, p);
++		if (ret)
++			return dev_err_probe(dev, ret, "invalid lane %u SerDes configuration\n", id);
+ 
+ 		phy_set_drvdata(p->phy, p);
+ 	}
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/spi/spi-taurus-qspi.c b/target/linux/rtl9617c/files-6.18/drivers/spi/spi-taurus-qspi.c
+index 257909cd14859193613f5f6dd9cc07bec4a56b33..ddd6ce364724945043083cff50dd02eadf2da534 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/spi/spi-taurus-qspi.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/spi/spi-taurus-qspi.c
+@@ -172,6 +172,11 @@ static int taurus_qspi_exec_op(struct spi_mem *mem,
+ 	u32 type;
+ 	int ret;
+ 
++	if (op->data.nbytes > TAURUS_QSPI_MAX_DATA)
++		return -EMSGSIZE;
++	ret = taurus_qspi_wait(qspi);
++	if (ret)
++		return ret;
+ 	if (op->data.nbytes)
+ 		return taurus_qspi_data(qspi, op);
+ 
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb2.c b/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb2.c
+index 2d199f2d5ddee01a352b568c8303cedec2a71ce4..acd283a2130acfee015676268d65bdbcbe108f6e 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb2.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb2.c
+@@ -75,20 +75,31 @@ struct taurus_usb2_phy {
+ 	spinlock_t lock;
+ };
+ 
+-static void taurus_usb2_host_reset(struct taurus_usb2_phy *taurus_phy)
++static int taurus_usb2_host_reset(struct taurus_usb2_phy *taurus_phy)
+ {
+ 	u32 reg_val = 0;
+ 	unsigned long flags;
+ 	int port_mask = taurus_phy->port_mask;
++	int ret;
+ 
+-	reset_control_assert(taurus_phy->usbcore_reset);
++	ret = reset_control_assert(taurus_phy->usbcore_reset);
++	if (ret)
++		return ret;
+ 	msleep(20);
+-	reset_control_deassert(taurus_phy->usbcore_reset);
++	ret = reset_control_deassert(taurus_phy->usbcore_reset);
++	if (ret)
++		return ret;
+ 	msleep(20);
+ 
+ 	if (port_mask & 0x2) {
+-		if (reset_control_status(taurus_phy->usb2port1_reset) > 0)
+-			reset_control_deassert(taurus_phy->usb2port1_reset);
++		ret = reset_control_status(taurus_phy->usb2port1_reset);
++		if (ret < 0 && ret != -ENOTSUPP)
++			return ret;
++		if (ret > 0 || ret == -ENOTSUPP) {
++			ret = reset_control_deassert(taurus_phy->usb2port1_reset);
++			if (ret)
++				return ret;
++		}
+ 	}
+ 
+ 	spin_lock_irqsave(&taurus_phy->lock, flags);
+@@ -110,6 +121,7 @@ static void taurus_usb2_host_reset(struct taurus_usb2_phy *taurus_phy)
+ 	}
+ 
+ 	spin_unlock_irqrestore(&taurus_phy->lock, flags);
++	return 0;
+ }
+ 
+ static void taurus_usb2_rx_term_setup(struct taurus_usb2_phy *taurus_phy)
+@@ -390,6 +402,13 @@ static int taurus_usb2_phy_probe(struct platform_device *pdev)
+ 					 &taurus_usb_phy->port_mask);
+ 	if (ret)
+ 		goto err;
++	if (!taurus_usb_phy->port_mask ||
++	    (taurus_usb_phy->port_mask & ~GENMASK(TAURUS_USB2_PORTNUM - 1, 0)))
++		return dev_err_probe(dev, -EINVAL, "invalid USB2 port mask\n");
++	if (resource_size(res) < ((taurus_usb_phy->port_mask & BIT(1)) ?
++				 USB2CFG_PHY_PORT1_FORCE_MODE_OFFSET :
++				 USB2CFG_PHY_PORT0_FORCE_MODE_OFFSET) + sizeof(u32))
++		return dev_err_probe(dev, -EINVAL, "USB2 register resource too small\n");
+ 
+ 	taurus_usb_phy->phy_data = phy_data;
+ 
+@@ -466,7 +485,9 @@ static int taurus_usb2_phy_probe(struct platform_device *pdev)
+ 	}
+ 	platform_set_drvdata(pdev, taurus_usb_phy);
+ 
+-	taurus_usb2_host_reset(taurus_usb_phy);
++	ret = taurus_usb2_host_reset(taurus_usb_phy);
++	if (ret)
++		return dev_err_probe(dev, ret, "USB2 host reset failed\n");
+ 
+ 	ret = usb_add_phy_dev(&taurus_usb_phy->phy);
+ 	if (ret)
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb3.c b/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb3.c
+index 2ccbeb553a29d7cd71fc8b9c8b27bf2a88ea82a8..fabfe080a3087a7fc5cf735f06702dfc2de30aa5 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb3.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/usb/phy/phy-taurus-usb3.c
+@@ -5,6 +5,7 @@
+ #include <linux/gpio/consumer.h>
+ #include <linux/io.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/phy/phy.h>
+@@ -62,6 +63,8 @@ struct taurus_usb3_phy {
+ 	int auto_cal;
+ 	int support_xtal_40;
+ 	struct clk *bus_clk;
++	struct mutex power_lock;
++	bool serdes_powered;
+ 	spinlock_t lock;
+ };
+ 
+@@ -80,12 +83,18 @@ static inline void taurus_usb3_phy_write(struct taurus_usb3_phy *taurus_phy,
+ 	writel(data, taurus_phy->serdes_regbase + offset);
+ }
+ 
+-static void taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
++static int taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
+ {
+ 	u32 reg_val = 0;
+ 	unsigned long flags;
++	int ret;
+ 
+-	phy_power_on(taurus_phy->serdes_phy);
++	if (taurus_phy->serdes_powered)
++		return 0;
++	ret = phy_power_on(taurus_phy->serdes_phy);
++	if (ret)
++		return ret;
++	taurus_phy->serdes_powered = true;
+ 	msleep(20);
+ 
+ 	spin_lock_irqsave(&taurus_phy->lock, flags);
+@@ -95,6 +104,7 @@ static void taurus_usb3_host_reset(struct taurus_usb3_phy *taurus_phy)
+ 		    USB3CFG_PHY_VAUX_RESET_U2_PORT1);
+ 	writel(reg_val, taurus_phy->phy_regbase + USB3CFG_CNTRL_OFFSET);
+ 	spin_unlock_irqrestore(&taurus_phy->lock, flags);
++	return 0;
+ }
+ 
+ static void taurus_usb3_rx_term_setup(struct taurus_usb3_phy *taurus_phy)
+@@ -133,6 +143,8 @@ static int taurus_usb3_phy_calibration(struct taurus_usb3_phy *taurus_phy)
+ 	do {
+ 		reg = taurus_usb3_phy_read(taurus_phy, 0x0b);
+ 		range = FIELD_GET(USB3PHY_RX_OFFSET_RANGE_MASK, reg);
++		if (range >= FIELD_MAX(USB3PHY_RX_OFFSET_RANGE_MASK))
++			break;
+ 		range++;
+ 		reg &= ~USB3PHY_RX_OFFSET_RANGE_MASK;
+ 		reg |= FIELD_PREP(USB3PHY_RX_OFFSET_RANGE_MASK, range);
+@@ -168,8 +180,12 @@ static int taurus_usb3_phy_init(struct usb_phy *phy)
+ 	u8 *addr = taurus_phy->phy_data->addr;
+ 	u16 *data = taurus_phy->phy_data->data;
+ 	int size = taurus_phy->phy_data->size;
+-	int index;
++	int index, ret;
+ 
++	mutex_lock(&taurus_phy->power_lock);
++	ret = taurus_usb3_host_reset(taurus_phy);
++	if (ret)
++		goto unlock;
+ 	dev_info(phy->dev, "USB3 PHY version: %s\n", taurus_phy->phy_data->ver);
+ 
+ 	for (index = 0; index < size; index++)
+@@ -182,15 +198,25 @@ static int taurus_usb3_phy_init(struct usb_phy *phy)
+ 
+ 	if (taurus_phy->auto_cal)
+ 		taurus_usb3_phy_calibration(taurus_phy);
+-
+-	return 0;
++unlock:
++	mutex_unlock(&taurus_phy->power_lock);
++	return ret;
+ }
+ 
+ static void taurus_usb3_phy_shutdown(struct usb_phy *phy)
+ {
+ 	struct taurus_usb3_phy *taurus_phy = (struct taurus_usb3_phy *)phy;
+ 
+-	phy_power_off(taurus_phy->serdes_phy);
++	mutex_lock(&taurus_phy->power_lock);
++	if (taurus_phy->serdes_powered) {
++		int ret = phy_power_off(taurus_phy->serdes_phy);
++
++		if (!ret)
++			taurus_phy->serdes_powered = false;
++		else
++			dev_warn(phy->dev, "USB3 PHY power-off failed: %d\n", ret);
++	}
++	mutex_unlock(&taurus_phy->power_lock);
+ }
+ 
+ static int taurus_usb3_phy_set_suspend(struct usb_phy *phy, int suspend)
+@@ -299,7 +325,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
+ 	struct resource *res;
+ 	int ret = 0;
+ 	const char *size, *addr, *val, *ver;
+-	int addr_size, data_size;
++	int addr_size, data_size, i;
+ 	const struct usb3_phy_data *driver_data;
+ 
+ 	taurus_usb_phy = devm_kzalloc(dev, sizeof(*taurus_usb_phy), GFP_KERNEL);
+@@ -318,20 +344,14 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
+ 
+ 	taurus_usb_phy->vbus = devm_gpiod_get_optional(dev, "usb-vbus",
+ 						      GPIOD_OUT_LOW);
+-	if (IS_ERR(taurus_usb_phy->vbus)) {
+-		if (PTR_ERR(taurus_usb_phy->vbus) == -EPROBE_DEFER)
+-			return -EPROBE_DEFER;
+-		dev_info(dev, "USB3-port VBUS GPIO get failed, ignored\n");
+-		taurus_usb_phy->vbus = NULL;
+-	}
++	if (IS_ERR(taurus_usb_phy->vbus))
++		return dev_err_probe(dev, PTR_ERR(taurus_usb_phy->vbus),
++				     "failed to get USB3 VBUS GPIO\n");
+ 
+ 	taurus_usb_phy->bus_clk = devm_clk_get_optional_enabled(dev, NULL);
+-	if (IS_ERR(taurus_usb_phy->bus_clk)) {
+-		if (PTR_ERR(taurus_usb_phy->bus_clk) == -EPROBE_DEFER)
+-			return -EPROBE_DEFER;
+-		dev_info(dev, "get usb bus clk failed and just ignored\n");
+-		taurus_usb_phy->bus_clk = NULL;
+-	}
++	if (IS_ERR(taurus_usb_phy->bus_clk))
++		return dev_err_probe(dev, PTR_ERR(taurus_usb_phy->bus_clk),
++				     "failed to enable USB3 bus clock\n");
+ 	driver_data = of_device_get_match_data(dev);
+ 	taurus_usb_phy->auto_cal = (int)driver_data->auto_cal;
+ 	taurus_usb_phy->support_xtal_40 = (int)driver_data->support_xtal_40;
+@@ -347,6 +367,7 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
+ 	taurus_usb_phy->phy.type = USB_PHY_TYPE_USB3;
+ 
+ 	spin_lock_init(&taurus_usb_phy->lock);
++	mutex_init(&taurus_usb_phy->power_lock);
+ 
+ 	phy_data = devm_kzalloc(dev, sizeof(*phy_data), GFP_KERNEL);
+ 	if (!phy_data)
+@@ -429,12 +450,24 @@ static int taurus_usb3_phy_probe(struct platform_device *pdev)
+ 			return PTR_ERR(taurus_usb_phy->serdes_regbase);
+ 	}
+ 
++	/* The DT supplies register indices; validate them before MMIO writes. */
++	if (resource_size(res) < sizeof(u32))
++		return -EINVAL;
++	for (i = 0; i < phy_data->size; i++)
++		if ((u32)phy_data->addr[i] * sizeof(u32) >
++		    resource_size(res) - sizeof(u32))
++			return dev_err_probe(dev, -EINVAL, "USB3 PHY register out of range\n");
++	if (taurus_usb_phy->auto_cal && resource_size(res) < 0x20 * sizeof(u32))
++		return -EINVAL;
++
+ 	platform_set_drvdata(pdev, taurus_usb_phy);
+-	taurus_usb3_host_reset(taurus_usb_phy);
++	ret = taurus_usb3_host_reset(taurus_usb_phy);
++	if (ret)
++		return dev_err_probe(dev, ret, "USB3 host reset failed\n");
+ 
+ 	ret = usb_add_phy_dev(&taurus_usb_phy->phy);
+ 	if (ret)
+-		goto err;
++		taurus_usb3_phy_shutdown(&taurus_usb_phy->phy);
+ 
+ err:
+ 	return ret;
+@@ -445,6 +478,7 @@ static void taurus_usb3_phy_remove(struct platform_device *pdev)
+ 	struct taurus_usb3_phy *taurus_usb_phy = platform_get_drvdata(pdev);
+ 
+ 	usb_remove_phy(&taurus_usb_phy->phy);
++	taurus_usb3_phy_shutdown(&taurus_usb_phy->phy);
+ }
+ 
+ static const struct of_device_id usbphy_taurus_dt_match[] = {
+diff --git a/target/linux/rtl9617c/files-6.18/drivers/watchdog/taurus-wdt.c b/target/linux/rtl9617c/files-6.18/drivers/watchdog/taurus-wdt.c
+index 9112e2021bfacfdeca0927936f9e9c94bf6429a0..d09b99b6a78e38c5d195fbe7d3b4217eb9aa2a97 100644
+--- a/target/linux/rtl9617c/files-6.18/drivers/watchdog/taurus-wdt.c
++++ b/target/linux/rtl9617c/files-6.18/drivers/watchdog/taurus-wdt.c
+@@ -37,6 +37,7 @@ struct taurus_wdt {
+ 	u32			delay_reset;
+ 	bool			rst;
+ 	bool			ctrl_clksel;
++	bool			resume_running;
+ 	u8			delay_type;
+ 	spinlock_t		io_lock;
+ 	struct watchdog_device	wdt_device;
+@@ -97,25 +98,24 @@ static inline void taurus_wdt_writereg(struct taurus_wdt *wdt, u32 offset,
+ #define TAURUS_GLOBAL_SIZE		0x1000UL
+ #define TAURUS_GLOBAL_CONFIG_OFF	0x0c0U
+ 
+-static void taurus_wdt_enable_reset_routing(struct taurus_wdt *wdt)
++static int taurus_wdt_enable_reset_routing(struct taurus_wdt *wdt)
+ {
+ 	u32 val;
+ 
+ 	if (!wdt->rst)
+-		return;
++		return 0;
+ 
+-	if (wdt->glb) {
+-		regmap_update_bits(wdt->glb, wdt->rst_off,
+-				   TAURUS_WD_RESET_BITS, TAURUS_WD_RESET_BITS);
+-		return;
+-	}
++	if (wdt->glb)
++		return regmap_update_bits(wdt->glb, wdt->rst_off,
++					  TAURUS_WD_RESET_BITS, TAURUS_WD_RESET_BITS);
+ 
+ 	if (!wdt->rst_reg)
+-		return;
++		return -ENODEV;
+ 
+ 	val = readl(wdt->rst_reg);
+ 	val |= TAURUS_WD_RESET_BITS;
+ 	writel(val, wdt->rst_reg);
++	return 0;
+ }
+ 
+ static int taurus_wdt_stop(struct watchdog_device *wdd)
+@@ -156,13 +156,22 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
+ 	unsigned long flags;
+ 	unsigned int data = 0;
+ 	u32 count, ctrl;
+-	unsigned int clock_rate, delay_cycle;
++	unsigned long clock_rate;
++	u64 delay_cycle;
++	int ret;
+ 
+ 	count = high_resolution ? wdd->timeout * 1000U : wdd->timeout;
+ 	clock_rate = wdt->clk_rate;
+ 
+ 	spin_lock_irqsave(&wdt->io_lock, flags);
+ 
++	/* Do not stop a running watchdog if reset routing cannot be set. */
++	ret = taurus_wdt_enable_reset_routing(wdt);
++	if (ret) {
++		spin_unlock_irqrestore(&wdt->io_lock, flags);
++		return ret;
++	}
++
+ 	/* Stop counter before updating prescaler/divider/load registers. */
+ 	ctrl = taurus_wdt_readreg(wdt, TAURUS_WDT_CTRL);
+ 	if (ctrl & TAURUS_WDT_CTRL_WDTEN) {
+@@ -170,7 +179,6 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
+ 		taurus_wdt_writereg(wdt, TAURUS_WDT_CTRL, ctrl);
+ 	}
+ 
+-	taurus_wdt_enable_reset_routing(wdt);
+ 	taurus_wdt_writereg(wdt, TAURUS_WDT_PS, wdt->prescaler);
+ 	taurus_wdt_writereg(wdt, TAURUS_WDT_DIV, wdt->ps_div);
+ 	taurus_wdt_writereg(wdt, TAURUS_WDT_LD, count);
+@@ -188,7 +196,10 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
+ 		unsigned int delay_ext2 = 0, tmp;
+ 
+ 		if (wdt->delay_type == 1) {
+-			delay_cycle = wdt->delay_reset * (clock_rate / 1000);
++			delay_cycle = (u64)wdt->delay_reset * (clock_rate / 1000);
++			delay_cycle = min_t(u64, delay_cycle,
++					    wdt->regs_size >= TAURUS_WDT_TST + sizeof(u32) ?
++					    U32_MAX : TAURUS_WDT_CTRL_MAX_DELAY);
+ 			data |= (delay_cycle & TAURUS_WDT_CTRL_MAX_DELAY) <<
+ 				TAURUS_WDT_CTRL_DELAY_SHIFT;
+ 			if (delay_cycle >> TAURUS_WDT_TST_DELAY_EX_SHIFT)
+@@ -209,7 +220,7 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
+ 				taurus_wdt_writereg(wdt, TAURUS_WDT_TST, tmp);
+ 			}
+ 		} else {
+-			delay_cycle = wdt->delay_reset * (clock_rate / 16000);
++			delay_cycle = (u64)wdt->delay_reset * (clock_rate / 16000);
+ 			if (delay_cycle >= TAURUS_WDT_CTRL_MAX_DELAY)
+ 				delay_cycle = TAURUS_WDT_CTRL_MAX_DELAY;
+ 			data |= delay_cycle << TAURUS_WDT_CTRL_DELAY_SHIFT;
+@@ -225,10 +236,17 @@ static int taurus_wdt_start(struct watchdog_device *wdd)
+ 
+ static int taurus_wdt_settimeout(struct watchdog_device *wdd, unsigned int new_time)
+ {
++	unsigned int old_timeout = wdd->timeout;
++	int ret;
++
+ 	wdd->timeout = new_time;
+ 
+-	if (watchdog_active(wdd) || watchdog_hw_running(wdd))
+-		return taurus_wdt_start(wdd);
++	if (watchdog_active(wdd) || watchdog_hw_running(wdd)) {
++		ret = taurus_wdt_start(wdd);
++		if (ret)
++			wdd->timeout = old_timeout;
++		return ret;
++	}
+ 
+ 	return 0;
+ }
+@@ -319,6 +337,9 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 	if (!res)
+ 		return -EINVAL;
+ 	wdt->regs_size = resource_size(res);
++	if (wdt->regs_size < TAURUS_WDT_INT_0 + sizeof(u32) ||
++	    !IS_ALIGNED(res->start, sizeof(u32)))
++		return -EINVAL;
+ 	wdt->regs = devm_ioremap(&pdev->dev, res->start, wdt->regs_size);
+ 	if (!wdt->regs)
+ 		return -ENOMEM;
+@@ -337,7 +358,8 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 
+ 	if (wdt->rst) {
+ 		res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+-		if (!res)
++		if (!res || resource_size(res) < sizeof(u32) ||
++		    !IS_ALIGNED(res->start, sizeof(u32)))
+ 			return -EINVAL;
+ 		if (res->start >= TAURUS_GLOBAL_BASE &&
+ 		    res->start < TAURUS_GLOBAL_BASE + TAURUS_GLOBAL_SIZE) {
+@@ -356,13 +378,18 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 				return -ENOMEM;
+ 		}
+ 
+-		taurus_wdt_enable_reset_routing(wdt);
++		ret = taurus_wdt_enable_reset_routing(wdt);
++		if (ret)
++			return dev_err_probe(&pdev->dev, ret, "failed to set watchdog reset routing\n");
+ 	}
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+ 	if (res) {
+ 		void __iomem *tmp_reg;
+ 
++		if (resource_size(res) < sizeof(u32) ||
++		    !IS_ALIGNED(res->start, sizeof(u32)))
++			return -EINVAL;
+ 		tmp_reg = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+ 		if (!tmp_reg)
+ 			return -ENOMEM;
+@@ -378,6 +405,7 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 		return ret;
+ 
+ 	watchdog_set_nowayout(wdt_device, nowayout);
++	watchdog_stop_ping_on_suspend(wdt_device);
+ 	watchdog_set_drvdata(wdt_device, wdt);
+ 
+ 	wdt->clk = devm_clk_get_enabled(&pdev->dev, NULL);
+@@ -385,6 +413,8 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 		return PTR_ERR(wdt->clk);
+ 
+ 	clock_f = clk_get_rate(wdt->clk);
++	if (clock_f < 1000 || clock_f > U32_MAX)
++		return dev_err_probe(&pdev->dev, -EINVAL, "invalid watchdog clock rate\n");
+ 	wdt->clk_rate = clock_f;
+ 	wdt->prescaler = clock_f / 1000 - 1;
+ 	if (high_resolution) {
+@@ -399,6 +429,8 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 	platform_set_drvdata(pdev, wdt);
+ 
+ 	irq = platform_get_irq_optional(pdev, 0);
++	if (irq < 0 && irq != -ENXIO)
++		return irq;
+ 	wdt->irq = irq;
+ 	if (irq >= 0) {
+ 		ret = devm_request_irq(&pdev->dev, irq, taurus_wdt_irq_handler,
+@@ -412,7 +444,9 @@ static int taurus_wdt_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	if (taurus_wdt_readreg(wdt, TAURUS_WDT_CTRL) & TAURUS_WDT_CTRL_WDTEN) {
+-		taurus_wdt_start(wdt_device);
++		ret = taurus_wdt_start(wdt_device);
++		if (ret)
++			return ret;
+ 		set_bit(WDOG_HW_RUNNING, &wdt_device->status);
+ 	}
+ 
+@@ -428,20 +462,32 @@ static void taurus_wdt_remove(struct platform_device *pdev)
+ 	struct taurus_wdt *wdt = platform_get_drvdata(pdev);
+ 	unsigned long flags;
+ 
++	/* Unregister first, synchronizing core pings before touching the hardware. */
++	watchdog_unregister_device(&wdt->wdt_device);
+ 	taurus_wdt_stop(&wdt->wdt_device);
+ 	spin_lock_irqsave(&wdt->io_lock, flags);
+ 	taurus_wdt_writereg(wdt, TAURUS_WDT_IE_0, 0);
+ 	spin_unlock_irqrestore(&wdt->io_lock, flags);
+ 	if (wdt->irq >= 0)
+ 		devm_free_irq(&pdev->dev, wdt->irq, pdev);
+-	watchdog_unregister_device(&wdt->wdt_device);
+ }
+ 
+ static int __maybe_unused taurus_wdt_suspend(struct device *dev)
+ {
+ 	struct taurus_wdt *wdt = dev_get_drvdata(dev);
+ 
++	unsigned long flags;
++
++	spin_lock_irqsave(&wdt->io_lock, flags);
++	wdt->resume_running = !!(taurus_wdt_readreg(wdt, TAURUS_WDT_CTRL) &
++				TAURUS_WDT_CTRL_WDTEN);
++	spin_unlock_irqrestore(&wdt->io_lock, flags);
+ 	taurus_wdt_stop(&wdt->wdt_device);
++	spin_lock_irqsave(&wdt->io_lock, flags);
++	taurus_wdt_writereg(wdt, TAURUS_WDT_IE_0, 0);
++	spin_unlock_irqrestore(&wdt->io_lock, flags);
++	if (wdt->irq >= 0)
++		disable_irq(wdt->irq);
+ 	clk_disable_unprepare(wdt->clk);
+ 
+ 	return 0;
+@@ -455,7 +501,15 @@ static int __maybe_unused taurus_wdt_resume(struct device *dev)
+ 	ret = clk_prepare_enable(wdt->clk);
+ 	if (ret)
+ 		return ret;
+-	taurus_wdt_start(&wdt->wdt_device);
++	if (wdt->resume_running) {
++		ret = taurus_wdt_start(&wdt->wdt_device);
++		if (ret) {
++			clk_disable_unprepare(wdt->clk);
++			return ret;
++		}
++	}
++	if (wdt->irq >= 0)
++		enable_irq(wdt->irq);
+ 
+ 	return 0;
+ }
