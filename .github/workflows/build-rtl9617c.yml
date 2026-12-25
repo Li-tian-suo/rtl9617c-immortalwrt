@@ -3,6 +3,14 @@ name: Build RTL9617C Firmware
 on:
   workflow_dispatch:
     inputs:
+      xxmesh_controller:
+        description: "XXmesh controller (main router)"
+        type: boolean
+        default: false
+      xxmesh_agent:
+        description: "XXmesh Agent (satellite router)"
+        type: boolean
+        default: false
       profiles:
         description: "Devices to build (comma separated, empty = TYFZA1 + PT1500-H10 + PT1570-H10-CU)"
         required: false
@@ -24,6 +32,8 @@ env:
   CONFIG_FILE: configs/rtl9617c-full.config
   DEBIAN_FRONTEND: noninteractive
   FORCE_UNSAFE_CONFIGURE: "1"
+  XXMESH_CONTROLLER: ${{ inputs.xxmesh_controller }}
+  XXMESH_AGENT: ${{ inputs.xxmesh_agent }}
 
 jobs:
   build:
@@ -102,6 +112,9 @@ jobs:
             git -C "feeds/$feed" rev-parse HEAD
           done
 
+      - name: Fetch optional XXmesh packages
+        run: bash scripts/xxmesh-ci.sh fetch
+
       - name: Load config
         env:
           BUILD_PROFILES: ${{ github.event.inputs.profiles }}
@@ -119,7 +132,9 @@ jobs:
               printf 'CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_%s=y\n' "$p" >> .config
             done
           fi
+          bash scripts/xxmesh-ci.sh configure
           make defconfig
+          bash scripts/xxmesh-ci.sh verify
           grep -E '^CONFIG_TARGET_DEVICE_rtl9617c.*=y$' .config
           for p in luci-base luci-mod-system luci-theme-argon rtl9617c-pon-control rtl9617c-pe-offload luci-app-rtl9617c-pon luci-app-rtl9617c-pe luci-app-rtl9617c-qos-v2 conntrack mtr-json socat curl htop iperf3 homebox luci-app-openclash omcproxy fitblk fit-check-sign kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-inet-diag; do
             if ! grep -Eq "^CONFIG_PACKAGE_${p}=[ym]$" .config; then
@@ -169,6 +184,9 @@ jobs:
         run: |
           mapfile -t profiles < <(sed -n 's/^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_\(.*\)=y$/\1/p' .config)
           test "${#profiles[@]}" -gt 0
+          shopt -s nullglob
+          mesh_manifests=(bin/targets/rtl9617c/generic/*.manifest)
+          bash scripts/xxmesh-ci.sh manifest "${mesh_manifests[@]}"
           cd bin/targets/rtl9617c/generic
           shopt -s nullglob
           for profile in "${profiles[@]}"; do
@@ -185,6 +203,7 @@ jobs:
           done
           shopt -u nullglob
           mkdir -p "$GITHUB_WORKSPACE/artifact"
+          cp "$GITHUB_WORKSPACE/xxmesh-revisions.txt" "$GITHUB_WORKSPACE/artifact/"
           for f in *.itb *.manifest sha256sums profiles.json; do
             [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/artifact/"
           done
